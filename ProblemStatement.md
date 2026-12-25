@@ -1,6 +1,6 @@
 # Your problem statement · Software Engineer (Backend) · Build
 
-# Tomato Live: order dispatch and live tracking backend
+## Tomato Live: order dispatch and live tracking backend
 
 ## Overview
 
@@ -54,7 +54,7 @@ AREA                           WHAT WE LOOK FOR                                 
 
 ---------------------------------------------------------------------------------------------------
 
- API design and auth            Roles, validation, errors, docs                               10
+API design and auth            Roles, validation, errors, docs                               10
 State machine and idempotency  Illegal transitions rejected, no duplicate orders             15
 Location store                 Efficient writes, nearest-rider queries, offline detection    10
 Dispatch under concurrency     Our Simulator: 100 riders, 300 orders in 2 min, zero double assignment 20
@@ -63,14 +63,16 @@ Payment webhook                Forged and replayed webhooks rejected            
 AI support                     Grounded answers, no invented status                          10
 Engineering                    Tests, deployment, docs                                       10
 
-----------------------------------------------------------------------------------------------------
+[----------------------------------------------------------------------------------------------------]
 
 TOTAL BASE SCORE                                                                             100
 
 Bonus                          Any bonus feature, working live                               +30
+
 ====================================================================================================
 
 WALKTHROUGH QUESTIONS TO PREPARE FOR:
+
 1. How you prevent double assignment.
 2. What happens when a rider accepts after the timeout.
 3. How location writes scale.

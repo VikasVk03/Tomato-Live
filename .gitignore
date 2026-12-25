@@ -1,0 +1,8 @@
+selfdocs/
+docs/
+node_modules/
+dist/
+coverage/
+.env
+*.log
+.DS_Store
