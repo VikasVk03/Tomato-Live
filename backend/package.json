@@ -9,17 +9,25 @@
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
+    "worker:dev": "tsx watch src/worker.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
+    "worker": "node dist/worker.js",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "migrate": "tsx src/infrastructure/database/migrate.ts",
+    "seed": "tsx scripts/seed-demo.ts",
     "test": "vitest run",
-    "test:unit": "vitest run tests/unit"
+    "test:unit": "vitest run tests/unit",
+    "test:race": "vitest run tests/race",
+    "simulate": "tsx scripts/simulate.ts"
   },
   "dependencies": {
+    "@fastify/cors": "^11.4.3",
     "@fastify/jwt": "^10.2.10",
     "@fastify/swagger": "^9.4.2",
     "@fastify/swagger-ui": "^6.1.5",
+    "@google/genai": "^2.32.0",
+    "bullmq": "^6.9.2",
     "dotenv": "^16.4.7",
     "fastify": "^5.2.1",
     "ioredis": "^5.5.0",

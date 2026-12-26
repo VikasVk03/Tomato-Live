@@ -46,6 +46,16 @@ describe('Slice 03 — Auth, JWT, Password Hashing & Eval Hook', () => {
               customerId: 'cust-1',
             }
           : null,
+      createAccount: async (input) => ({
+        id: 'user-new',
+        email: input.email,
+        passwordHash: input.passwordHash,
+        role: input.role,
+        status: 'ACTIVE',
+        ...(input.role === 'customer' ? { customerId: 'cust-new' } : {}),
+        ...(input.role === 'rider' ? { riderId: 'rider-new' } : {}),
+        ...(input.role === 'restaurant' ? { restaurantId: 'rest-new' } : {}),
+      }),
     };
 
     const app = await buildApp({ env: makeEnv(), health: baseHealth, authRepo });
@@ -80,6 +90,22 @@ describe('Slice 03 — Auth, JWT, Password Hashing & Eval Hook', () => {
     const noTokenRes = await app.inject({ method: 'GET', url: '/api/auth/me' });
     expect(noTokenRes.statusCode).toBe(401);
     expect(noTokenRes.json().error.code).toBe('UNAUTHORIZED');
+
+    const regRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: { email: 'bob@tomato.test', password: 'Password#123' },
+    });
+    expect(regRes.statusCode).toBe(201);
+    expect(regRes.json().user).toEqual({ id: 'user-new', role: 'customer', customer_id: 'cust-new' });
+    expect(typeof regRes.json().token).toBe('string');
+
+    const adminRegRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: { email: 'evil@tomato.test', password: 'Password#123', role: 'admin' },
+    });
+    expect(adminRegRes.statusCode).toBe(400);
 
     await app.close();
   });

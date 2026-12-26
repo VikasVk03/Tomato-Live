@@ -1,18 +1,153 @@
 import { buildApp } from './app.js';
 import { parseEnv } from './config/env.js';
 import { createDbPool, pingDatabase } from './infrastructure/database/pool.js';
+import { createOutboxRepository } from './infrastructure/outbox/outbox.repository.js';
 import { createRedisClient, pingRedis } from './infrastructure/redis/client.js';
+import { createRedisGeoIndex } from './infrastructure/redis/geo-index.js';
 import { createAuthRepository } from './modules/auth/auth.repository.js';
+import { createHaversineEtaCalculator } from './modules/delivery/eta-calculator.js';
+import { createDispatchRepository } from './modules/dispatch/dispatch.repository.js';
+import { createDispatchService } from './modules/dispatch/dispatch.service.js';
 import { createEvalSeeder } from './modules/evaluation/eval.service.js';
+import { createOrdersRepository } from './modules/orders/orders.repository.js';
+import { createOrdersService } from './modules/orders/orders.service.js';
+import { createPaymentsRepository } from './modules/payments/payments.repository.js';
+import { createPaymentsService } from './modules/payments/payments.service.js';
+import { createRestaurantsRepository } from './modules/restaurants/restaurants.repository.js';
+import { createRestaurantsService } from './modules/restaurants/restaurants.service.js';
+import { createRidersRepository } from './modules/riders/riders.repository.js';
+import { createRidersService } from './modules/riders/riders.service.js';
+import { createGeminiSupportAdapter } from './modules/support/support.llm.js';
+import { createSupportRepository } from './modules/support/support.repository.js';
+import { createSupportService } from './modules/support/support.service.js';
+import { createRedisTrackingPubSub } from './modules/tracking/tracking.pubsub.js';
+import {
+  createTrackingRepository,
+  createTrackingService,
+} from './modules/tracking/tracking.service.js';
+import { systemClock } from './shared/clock.js';
 
 async function main(): Promise<void> {
   const env = parseEnv();
   const pool = createDbPool(env);
   const redis = createRedisClient(env);
+  const redisSub = createRedisClient(env);
+  const geoIndex = createRedisGeoIndex(redis);
+  const trackingPubSub = createRedisTrackingPubSub(redis, redisSub);
+  const etaCalculator = createHaversineEtaCalculator(env.AVG_SPEED_KMH);
+
   const authRepo = createAuthRepository(pool);
+  const restaurantsRepo = createRestaurantsRepository(pool);
+  const outboxRepo = createOutboxRepository(pool);
+  const ordersRepo = createOrdersRepository(pool);
+  const paymentsRepo = createPaymentsRepository();
+  const ridersRepo = createRidersRepository(pool);
+  const dispatchRepo = createDispatchRepository(pool);
+  const trackingRepo = createTrackingRepository(pool);
+  const supportRepo = createSupportRepository(pool);
+
+  const trackingService = createTrackingService({
+    repo: trackingRepo,
+    geoIndex,
+    etaCalculator,
+    clock: systemClock,
+  });
+
+  const supportService = createSupportService({
+    repo: supportRepo,
+    trackingService,
+    llmAdapter: env.LLM_API_KEY
+      ? createGeminiSupportAdapter({
+          apiKey: env.LLM_API_KEY,
+          timeoutMs: env.LLM_TIMEOUT_MS,
+        })
+      : null,
+    clock: systemClock,
+  });
+
+  const restaurantsService = createRestaurantsService(restaurantsRepo);
+
+  const ordersService = createOrdersService({
+    pool,
+    repo: ordersRepo,
+    outboxRepo,
+    restaurantsRepo,
+    onStatusChanged: async ({ orderId, status, updatedAt }) => {
+      await trackingPubSub.publish(orderId, {
+        event: 'order_status',
+        data: { order_id: orderId, status, updated_at: updatedAt },
+      });
+    },
+  });
+
+  const paymentsService = createPaymentsService({
+    pool,
+    repo: paymentsRepo,
+    webhookSecret: env.PAYMENT_WEBHOOK_SECRET,
+    replayToleranceSec: env.WEBHOOK_REPLAY_TOLERANCE_SEC,
+    clock: systemClock,
+  });
+
+  const ridersService = createRidersService({
+    repo: ridersRepo,
+    geoIndex,
+    clock: systemClock,
+    offlineSec: env.RIDER_OFFLINE_SEC,
+    onLocationUpdated: async ({ riderId, orderIds, lat, lng, receivedAt }) => {
+      for (const orderId of orderIds) {
+        await trackingPubSub.publish(orderId, {
+          event: 'rider_location',
+          data: { order_id: orderId, rider_id: riderId, lat, lng, received_at: receivedAt },
+        });
+        const eta = await trackingService.computeEtaForOrder(orderId, { lat, lng });
+        if (eta) {
+          await trackingPubSub.publish(orderId, {
+            event: 'eta_update',
+            data: { order_id: orderId, ...eta },
+          });
+        }
+      }
+    },
+  });
+
+  const dispatchService = createDispatchService({
+    repo: dispatchRepo,
+    geoIndex,
+    offerTimeoutSec: env.OFFER_TIMEOUT_SEC,
+    offlineSec: env.RIDER_OFFLINE_SEC,
+    initialRadiusKm: env.DISPATCH_INITIAL_RADIUS_KM,
+    maxRadiusKm: env.DISPATCH_MAX_RADIUS_KM,
+    onOrderAssigned: async (assignment) => {
+      const loc = await geoIndex.getRiderLocation(assignment.rider_id);
+      if (loc) {
+        await trackingPubSub.publish(assignment.order_id, {
+          event: 'rider_location',
+          data: {
+            order_id: assignment.order_id,
+            rider_id: assignment.rider_id,
+            lat: loc.lat,
+            lng: loc.lng,
+            received_at: new Date(loc.receivedAtMs).toISOString(),
+          },
+        });
+        const eta = await trackingService.computeEtaForOrder(assignment.order_id, {
+          lat: loc.lat,
+          lng: loc.lng,
+        });
+        if (eta) {
+          await trackingPubSub.publish(assignment.order_id, {
+            event: 'eta_update',
+            data: { order_id: assignment.order_id, ...eta },
+          });
+        }
+      }
+    },
+  });
 
   let shuttingDown = false;
-  let signTokenRef: ((payload: import('./modules/auth/auth.types.js').AuthTokenPayload) => string) | null = null;
+  let signTokenRef:
+    | ((payload: import('./modules/auth/auth.types.js').AuthTokenPayload) => string)
+    | null = null;
 
   const evalSeeder = createEvalSeeder(pool, (payload) => {
     if (!signTokenRef) {
@@ -25,6 +160,13 @@ async function main(): Promise<void> {
     env,
     authRepo,
     evalSeeder,
+    restaurantsService,
+    ordersService,
+    paymentsService,
+    ridersService,
+    dispatchService,
+    tracking: { service: trackingService, pubsub: trackingPubSub },
+    supportService,
     health: {
       checkDb: () =>
         pingDatabase(pool, (err) => app.log.warn({ err }, 'Database readiness check failed')),
@@ -44,7 +186,7 @@ async function main(): Promise<void> {
   }
 
   try {
-    await redis.connect();
+    await Promise.all([redis.connect(), redisSub.connect()]);
   } catch (err) {
     app.log.warn({ err }, 'Initial Redis connection failed; /ready will report not_ready');
   }
@@ -55,7 +197,7 @@ async function main(): Promise<void> {
     app.log.info({ signal }, 'Graceful shutdown initiated');
     try {
       await app.close();
-      await Promise.allSettled([redis.quit(), pool.end()]);
+      await Promise.allSettled([redisSub.quit(), redis.quit(), pool.end()]);
       app.log.info('Shutdown complete');
       process.exit(0);
     } catch (err) {

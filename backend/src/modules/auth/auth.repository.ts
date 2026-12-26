@@ -1,5 +1,20 @@
-import type { DbClient } from '../../infrastructure/database/tx-manager.js';
+import type pg from 'pg';
+import { isUniqueViolation } from '../../infrastructure/database/pg-errors.js';
+import { withTransaction, type DbClient } from '../../infrastructure/database/tx-manager.js';
+import { ConflictError } from '../../shared/errors.js';
 import type { Role, UserWithProfiles } from './auth.types.js';
+
+export type SelfRegisterRole = 'customer' | 'rider' | 'restaurant';
+
+export interface CreateAccountInput {
+  email: string;
+  passwordHash: string;
+  role: SelfRegisterRole;
+  capacity?: number;
+  restaurantName?: string;
+  lat?: number;
+  lng?: number;
+}
 
 interface UserRow {
   id: string;
@@ -14,9 +29,14 @@ interface UserRow {
 
 export interface AuthRepository {
   findByEmail(email: string, db?: DbClient): Promise<UserWithProfiles | null>;
+  createAccount(input: CreateAccountInput): Promise<UserWithProfiles>;
 }
 
-export function createAuthRepository(defaultDb: DbClient): AuthRepository {
+function isPgPool(db: pg.Pool | DbClient): db is pg.Pool {
+  return 'connect' in db && typeof db.connect === 'function';
+}
+
+export function createAuthRepository(defaultDb: pg.Pool | DbClient): AuthRepository {
   return {
     async findByEmail(email: string, db: DbClient = defaultDb): Promise<UserWithProfiles | null> {
       const res = await db.query<UserRow>(
@@ -56,6 +76,80 @@ export function createAuthRepository(defaultDb: DbClient): AuthRepository {
         ...(row.restaurant_id ? { restaurantId: row.restaurant_id } : {}),
         ...(row.rider_id ? { riderId: row.rider_id } : {}),
       };
+    },
+
+    async createAccount(input: CreateAccountInput): Promise<UserWithProfiles> {
+      const run = async (client: DbClient): Promise<UserWithProfiles> => {
+        const userRes = await client.query<{ id: string }>(
+          `INSERT INTO users (email, password_hash, role, status)
+           VALUES (lower($1), $2, $3, 'ACTIVE')
+           RETURNING id`,
+          [input.email.trim(), input.passwordHash, input.role]
+        );
+        const userId = userRes.rows[0]!.id;
+
+        if (input.role === 'customer') {
+          const custRes = await client.query<{ id: string }>(
+            `INSERT INTO customers (user_id) VALUES ($1) RETURNING id`,
+            [userId]
+          );
+          return {
+            id: userId,
+            email: input.email.trim().toLowerCase(),
+            passwordHash: input.passwordHash,
+            role: 'customer',
+            status: 'ACTIVE',
+            customerId: custRes.rows[0]!.id,
+          };
+        }
+
+        if (input.role === 'rider') {
+          const riderRes = await client.query<{ id: string }>(
+            `INSERT INTO riders (user_id, capacity, is_active, is_online)
+             VALUES ($1, $2, TRUE, TRUE)
+             RETURNING id`,
+            [userId, input.capacity ?? 2]
+          );
+          return {
+            id: userId,
+            email: input.email.trim().toLowerCase(),
+            passwordHash: input.passwordHash,
+            role: 'rider',
+            status: 'ACTIVE',
+            riderId: riderRes.rows[0]!.id,
+          };
+        }
+
+        const restRes = await client.query<{ id: string }>(
+          `INSERT INTO restaurants (name, is_active, latitude, longitude)
+           VALUES ($1, TRUE, $2, $3)
+           RETURNING id`,
+          [input.restaurantName ?? 'My Restaurant', input.lat ?? 19.2183, input.lng ?? 72.9781]
+        );
+        const restaurantId = restRes.rows[0]!.id;
+        await client.query(
+          `INSERT INTO restaurant_memberships (restaurant_id, user_id, member_role)
+           VALUES ($1, $2, 'OWNER')`,
+          [restaurantId, userId]
+        );
+        return {
+          id: userId,
+          email: input.email.trim().toLowerCase(),
+          passwordHash: input.passwordHash,
+          role: 'restaurant',
+          status: 'ACTIVE',
+          restaurantId,
+        };
+      };
+
+      try {
+        return isPgPool(defaultDb) ? await withTransaction(defaultDb, run) : await run(defaultDb);
+      } catch (err) {
+        if (isUniqueViolation(err)) {
+          throw new ConflictError('EMAIL_ALREADY_EXISTS', 'An account with this email already exists.');
+        }
+        throw err;
+      }
     },
   };
 }
