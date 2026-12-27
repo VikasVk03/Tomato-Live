@@ -75,14 +75,15 @@ flowchart TB
 
 PostgreSQL holds **17 domain & reliability tables** defined across `backend/database/migrations/001`–`003`, plus **1 internal bookkeeping table** (`schema_migrations`, created by `migrate.ts`) = **18 tables total**.
 
-| Domain                | Count | Tables                                                                      | Key Guarantees                                                                                   |
-| --------------------- | :---: | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| **Identity & Actors** |   5   | `users`, `customers`, `riders`, `restaurants`, `restaurant_memberships`     | `role` CHECK, `riders.capacity > 0`, unique emails                                               |
-| **Catalog**           |   1   | `menu_items`                                                                | Integer `price_minor` (paise), `is_veg`, `is_available`, `image_url`                             |
-| **Orders**            |   3   | `orders`, `order_items`, `order_status_history`                             | State machine CHECK, integer `total_amount_minor`, optimistic `version`, `product_ref`           |
-| **Payments**          |   2   | `payments`, `payment_webhook_events`                                        | `UNIQUE (provider, provider_event_id)` for idempotent webhook ingestion                          |
-| **Dispatch**          |   3   | `rider_offers`, `rider_capacity_reservations`, `delivery_assignments`       | Partial unique indexes `uq_one_pending_offer_per_order` and `uq_one_active_assignment_per_order` |
-| **Reliability**       |   4   | `idempotency_records`, `outbox_events`, `inbox_events`, `schema_migrations` | `UNIQUE(scope, idempotency_key)`, transactional outbox, consumer dedup PK                        |
+| Domain                | Count | Tables                                                                  | Key Guarantees                                                                                   |
+| --------------------- | :---: | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| **Identity & Actors** |   5   | `users`, `customers`, `riders`, `restaurants`, `restaurant_memberships` | `role` CHECK, `riders.capacity > 0`, unique emails                                               |
+| **Catalog**           |   1   | `menu_items`                                                            | Integer `price_minor` (paise), `is_veg`, `is_available`, `image_url`                             |
+| **Orders**            |   3   | `orders`, `order_items`, `order_status_history`                         | State machine CHECK, integer `total_amount_minor`, optimistic `version`, `product_ref`           |
+| **Payments**          |   2   | `payments`, `payment_webhook_events`                                    | `UNIQUE (provider, provider_event_id)` for idempotent webhook ingestion                          |
+| **Dispatch**          |   3   | `rider_offers`, `rider_capacity_reservations`, `delivery_assignments`   | Partial unique indexes `uq_one_pending_offer_per_order` and `uq_one_active_assignment_per_order` |
+| **Reliability**       |   3   | `idempotency_records`, `outbox_events`, `inbox_events`                  | `UNIQUE(scope, idempotency_key)`, transactional outbox, consumer dedup PK                        |
+| **Bookkeeping**       |   1   | `schema_migrations` _(created by `migrate.ts`, outside `001`–`003`)_    | Tracks applied migration versions                                                                |
 
 ```mermaid
 erDiagram
@@ -107,11 +108,11 @@ erDiagram
 
 ### Redis Key Model (Derived, Ephemeral State)
 
-- `riders:geo:active` — Redis `GEO` sorted set (`lng, lat` order)
-- `rider:location:{riderId}` — latest coords & sequence hash (`600s` TTL for last-known position)
-- `rider:last_seen:{riderId}` — freshness flag (`60s` TTL strictly for online/offline dispatch eligibility)
-- `bull:dispatch:*`, `bull:offer-expiry:*` — BullMQ job queues
-- `tracking:order:{orderId}` — Redis Pub/Sub channel for SSE fan-out
+- `riders:geo:active` — Redis `GEO` sorted set (`lng, lat` order). GEO members do **not** expire individually; explicit offline calls `ZREM` via `removeRider`.
+- `rider:location:{riderId}` — latest coords & sequence hash (`600s` TTL for last-known position).
+- `rider:last_seen:{riderId}` — freshness flag (`60s` TTL strictly for online/offline dispatch eligibility). Dispatch filters GEO hits with `MGET rider:last_seen:{id}`; a silent rider remains in the GEO set until removed, becomes ineligible after `60s`, and must send a fresh GPS ping to become eligible again.
+- `bull:dispatch:*`, `bull:offer-expiry:*` — BullMQ job queues.
+- `tracking:order:{orderId}` — Redis Pub/Sub channel for SSE fan-out.
 
 ---
 
@@ -145,16 +146,17 @@ stateDiagram-v2
 | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | **INV-01: Zero double assignment**      | `orders FOR UPDATE` + conditional `UPDATE` + partial unique index `uq_one_active_assignment_per_order (order_id) WHERE status = 'ACTIVE'` | `RACE-01` & `RACE-03` in `dispatch-races.test.ts` (5 parallel workers & 5 parallel accepts) |
 | **INV-02: Zero over-capacity riders**   | `SELECT capacity ... FROM riders WHERE id = $1 FOR UPDATE` + active `HELD`/`CONSUMED` count check                                         | `RACE-02` in `dispatch-races.test.ts` (10 parallel orders vs 1 rider, capacity=2)           |
-| **INV-03: Late accept (>30s) rejected** | `UPDATE rider_offers ... WHERE status = 'PENDING' AND expires_at > now()` against **PostgreSQL's clock**                                  | `RACE-04` in `dispatch-races.test.ts` (returns `410 OFFER_EXPIRED` before sweep runs)       |
+| **INV-03: Late accept (>30s) rejected** | `UPDATE rider_offers ... WHERE status = 'PENDING' AND expires_at > now()` against PostgreSQL's transaction clock (caveat below)           | `RACE-04` in `dispatch-races.test.ts` (returns `410 OFFER_EXPIRED` before sweep runs)       |
 | **Atomic out-of-order GPS guard**       | Redis Lua script rejects older `sequence` or client timestamp before `GEOADD`                                                             | `riders-location.test.ts`                                                                   |
 | **Idempotent orders & webhooks**        | `UNIQUE(scope, idempotency_key)` + `UNIQUE(provider, provider_event_id)` + raw-body HMAC                                                  | `RACE-06` & `RACE-07` in `dispatch-races.test.ts`                                           |
 
-### Canonical Lock Hierarchy
+### Canonical Lock Hierarchy & Clock Caveat
 
 `orders → riders → rider_offers → rider_capacity_reservations → delivery_assignments`
 
-- Every dispatch/accept/reject/expire transaction locks **one `orders` row first**, then **at most one `riders` row** (`reserveCapacityAndCreateOffer`), preventing AB-BA deadlocks across concurrent workers.
+- Every dispatch/accept/reject/expire transaction locks **one `orders` row first**, then **at most one `riders` row** (`reserveCapacityAndCreateOffer`), preventing AB-BA deadlocks across concurrent workers. Any future transaction locking multiple orders or riders must lock them in deterministic ascending primary-key order.
 - Statement timeout (`5000ms`) and pool wait timeout (`3000ms`) bound hung transactions (`backend/src/infrastructure/database/pool.ts`).
+- **PostgreSQL clock nuance:** Current queries in `dispatch.repository.ts` use `now()` (`transaction_timestamp()`), which returns the **transaction start time** rather than continuously advancing wall-clock time (`clock_timestamp()`). If a transaction waits on a `FOR UPDATE` row lock across the 30-second expiry boundary, `now()` can still reflect the pre-wait timestamp. Using `clock_timestamp()` after acquiring the row lock is noted as a strict-expiry hardening improvement.
 
 ---
 
@@ -179,7 +181,14 @@ sequenceDiagram
   W->>PG: Reserve capacity + create offer (FOR UPDATE + partial unique index)
 ```
 
-- **Crash-after-enqueue protection:** If the publisher crashes **after** BullMQ accepts the job but **before** marking `published_at`, the next poll re-enqueues with the **same deterministic `jobId: outbox_<id>`** (deduplicated by BullMQ). Even if delivered twice, `dispatchOrder` skips any order that already has a `PENDING` offer or `ACTIVE` assignment (enforced by partial unique indexes).
+- **At-least-once delivery semantics:** The transactional outbox provides **at-least-once** event publication (not exactly-once). Deterministic BullMQ `jobId: outbox_<id>` reduces duplicate enqueueing _while jobs remain retained in Redis_. Database state checks, partial unique indexes, and idempotent worker logic remain the independent protections against repeated processing.
+
+| Crash Point                                                       | Expected Recovery                                                                                                                    |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| **Publisher crashes after enqueue, before `published_at` update** | Row remains unpublished and may be re-enqueued; `jobId` (while retained) and DB state checks/unique indexes prevent duplicate offers |
+| **Worker crashes before starting transaction**                    | BullMQ retries the unprocessed job                                                                                                   |
+| **Worker crashes during transaction**                             | PostgreSQL rolls back uncommitted changes; job retries cleanly                                                                       |
+| **Worker crashes after DB commit, before BullMQ ack**             | Job may run again; worker sees existing `PENDING` offer / `ACTIVE` assignment and skips duplicate creation                           |
 
 ---
 
@@ -202,6 +211,7 @@ sequenceDiagram
 ```
 
 - The API maintains **two separate Redis connections**: `redis` for commands/publishing and `redisSub` strictly for `SUBSCRIBE` (required by RESP protocol).
+- **Snapshot vs. subscribe ordering caveat:** In `tracking.routes.ts`, the server currently fetches and sends `event: snapshot` first, then subscribes to Redis Pub/Sub. An event published in that brief window can be missed until the next GPS ping or reconnect. Subscribing first, buffering live events, and deduplicating against the snapshot version/sequence is noted as a hardening improvement.
 
 ---
 
@@ -210,7 +220,7 @@ sequenceDiagram
 - **Authentication:** `HS256` JWT verified with explicit `algorithms: ['HS256']` (blocks `alg: none` confusion). Passwords hashed with Node `crypto.scrypt` and compared with `timingSafeEqual`.
 - **RBAC & BOLA:** Every route enforces role allowlists (`customer`, `restaurant`, `rider`, `admin`) and resource ownership checks (customers own their orders, restaurants own their menu/orders, riders own their location/offers/assigned orders).
 - **Webhook Integrity:** Encapsulated raw-body JSON parser preserves exact wire bytes for HMAC-SHA256 verification, 300s replay tolerance window, amount check (`422`), and idempotent dedup.
-- **Rate Limiting:** Per-JWT `sub` bucket (verified inside `onRequest` `keyGenerator`, falling back to IP for unauthenticated traffic); allowlists `/health`, `/ready`, `/docs`, `/api/eval/actors`, and `/api/payments/webhook`.
+- **Rate Limiting:** Per-JWT `sub` bucket (verified inside `onRequest` `keyGenerator`, falling back to IP for unauthenticated traffic). Application-level allowlist exempts `/health`, `/ready`, `/docs`, `/api/eval/actors`, and `/api/payments/webhook`. **Hardening note:** HMAC verification blocks forged webhooks, not invalid-request flood load — add edge-level rate limiting, strict body-size limits, and invalid-signature monitoring in real production.
 - **AI Support Safety:** BOLA ownership check runs **before** calling Gemini; tools are read-only and auth-scoped to the requesting customer's order ID.
 - **Evaluation & Demo Gates:** `POST /api/eval/actors` returns `404` when `ENABLE_EVAL_HOOKS=false`. `POST /api/orders/:id/pay` (demo checkout) is enabled only in non-production or when `ENABLE_EVAL_HOOKS=true`, and routes through the real HMAC webhook verifier.
 
