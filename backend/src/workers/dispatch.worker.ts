@@ -33,6 +33,12 @@ export function createDispatchWorker(params: {
           outcome: outcome.status,
           offer_id: outcome.offerId,
           rider_id: outcome.riderId,
+          ...(outcome.surgeMultiplier !== undefined
+            ? { surge_multiplier: outcome.surgeMultiplier }
+            : {}),
+          ...(outcome.batchedWithOrderId
+            ? { batched_with_order_id: outcome.batchedWithOrderId }
+            : {}),
           request_id: job.data.request_id,
         },
         'Dispatch job processed'

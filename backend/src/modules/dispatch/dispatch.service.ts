@@ -6,8 +6,14 @@ import {
   NotFoundError,
 } from '../../shared/errors.js';
 import type { AuthTokenPayload } from '../auth/auth.types.js';
+import { evaluateBatchCompatibility } from './batch-matcher.js';
 import type { DispatchRepository } from './dispatch.repository.js';
 import type { AssignmentDTO, RiderOfferDTO } from './dispatch.types.js';
+import {
+  computeSurgeMultiplier,
+  scoreRiderCandidate,
+  type SurgeSnapshot,
+} from './surge-scorer.js';
 
 export interface DispatchServiceDeps {
   repo: DispatchRepository;
@@ -31,10 +37,20 @@ export interface DispatchOrderOutcome {
   status: 'OFFERED' | 'SKIPPED' | 'NO_RIDER_FOUND';
   offerId?: string;
   riderId?: string;
+  surgeMultiplier?: number;
+  batchedWithOrderId?: string;
 }
 
 export function createDispatchService(deps: DispatchServiceDeps) {
   return {
+    async getSurgeSnapshot(): Promise<SurgeSnapshot> {
+      if (!deps.repo.getSurgeMetrics) {
+        return computeSurgeMultiplier(0, 0);
+      }
+      const { pendingReadyOrders, onlineRiders } = await deps.repo.getSurgeMetrics(deps.offlineSec);
+      return computeSurgeMultiplier(pendingReadyOrders, onlineRiders);
+    },
+
     /**
      * Executed exclusively inside the async dispatch worker.
      */
@@ -51,20 +67,80 @@ export function createDispatchService(deps: DispatchServiceDeps) {
       }
 
       const excludedSet = new Set(params.excludedRiderIds);
+      const surge = deps.repo.getSurgeMetrics
+        ? computeSurgeMultiplier(
+            ...(await deps.repo.getSurgeMetrics(deps.offlineSec).then(
+              (m) => [m.pendingReadyOrders, m.onlineRiders] as const
+            ))
+          )
+        : computeSurgeMultiplier(0, 0);
       let radius = params.radiusKm ?? deps.initialRadiusKm;
 
       // Progressive radius expansion until maxRadiusKm
       while (radius <= deps.maxRadiusKm) {
-        const candidates = await deps.geoIndex.findNearbyRiders({
-          lat: ctx.restaurantLat,
-          lng: ctx.restaurantLng,
-          radiusKm: radius,
-          limit: 50,
+        const rawCandidates = (
+          await deps.geoIndex.findNearbyRiders({
+            lat: ctx.restaurantLat,
+            lng: ctx.restaurantLng,
+            radiusKm: radius,
+            limit: 50,
+          })
+        ).filter((c) => !excludedSet.has(c.riderId));
+
+        // Enrich candidates with live capacity & active routes for surge + 2-order batching
+        const stateMap = new Map<
+          string,
+          { remainingCapacity: number; batchedWithOrderId?: string }
+        >();
+        if (rawCandidates.length > 0 && deps.repo.getRiderCandidateStates) {
+          const states = await deps.repo.getRiderCandidateStates(
+            rawCandidates.map((c) => c.riderId)
+          );
+          for (const st of states) {
+            const remainingCapacity = Math.max(0, st.capacity - st.occupied);
+            let batchedWithOrderId: string | undefined;
+            if (
+              remainingCapacity > 0 &&
+              ctx.deliveryLat !== undefined &&
+              ctx.deliveryLng !== undefined
+            ) {
+              const batch = evaluateBatchCompatibility({
+                newOrder: {
+                  pickup: { lat: ctx.restaurantLat, lng: ctx.restaurantLng },
+                  dropoff: { lat: ctx.deliveryLat, lng: ctx.deliveryLng },
+                },
+                existingOrders: st.activeOrders,
+              });
+              if (batch.compatible) {
+                batchedWithOrderId = batch.pairedOrderId;
+              }
+            }
+            stateMap.set(st.riderId, {
+              remainingCapacity,
+              ...(batchedWithOrderId ? { batchedWithOrderId } : {}),
+            });
+          }
+        }
+
+        const candidates = [...rawCandidates].sort((a, b) => {
+          const sa = stateMap.get(a.riderId);
+          const sb = stateMap.get(b.riderId);
+          const scoreA = scoreRiderCandidate({
+            distanceKm: a.distanceKm,
+            surgeMultiplier: surge.multiplier,
+            remainingCapacity: sa?.remainingCapacity ?? 1,
+            isBatchCompatible: Boolean(sa?.batchedWithOrderId),
+          });
+          const scoreB = scoreRiderCandidate({
+            distanceKm: b.distanceKm,
+            surgeMultiplier: surge.multiplier,
+            remainingCapacity: sb?.remainingCapacity ?? 1,
+            isBatchCompatible: Boolean(sb?.batchedWithOrderId),
+          });
+          return scoreA - scoreB;
         });
 
         for (const candidate of candidates) {
-          if (excludedSet.has(candidate.riderId)) continue;
-
           const reserved = await deps.repo.reserveCapacityAndCreateOffer({
             orderId: params.orderId,
             riderId: candidate.riderId,
@@ -73,6 +149,7 @@ export function createDispatchService(deps: DispatchServiceDeps) {
           });
 
           if (reserved.ok) {
+            const batchedWithOrderId = stateMap.get(candidate.riderId)?.batchedWithOrderId;
             await deps.onOfferCreated?.({
               offerId: reserved.offerId,
               orderId: params.orderId,
@@ -81,7 +158,13 @@ export function createDispatchService(deps: DispatchServiceDeps) {
               attempt: params.attempt,
               ...(params.requestId ? { requestId: params.requestId } : {}),
             });
-            return { status: 'OFFERED', offerId: reserved.offerId, riderId: candidate.riderId };
+            return {
+              status: 'OFFERED',
+              offerId: reserved.offerId,
+              riderId: candidate.riderId,
+              surgeMultiplier: surge.multiplier,
+              ...(batchedWithOrderId ? { batchedWithOrderId } : {}),
+            };
           }
 
           if (

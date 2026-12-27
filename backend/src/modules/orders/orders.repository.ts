@@ -44,6 +44,10 @@ export interface OrdersRepository {
   ): Promise<OrderDTO>;
   findByIdForUpdate(orderId: string, tx: pg.PoolClient): Promise<OrderRecord | null>;
   findOrderDTOById(orderId: string, db?: DbClient): Promise<OrderDTO | null>;
+  listOrdersForScope(
+    scope: { customerId?: string; restaurantId?: string; riderId?: string; limit?: number },
+    db?: DbClient
+  ): Promise<OrderDTO[]>;
   updateStatusAndLog(
     params: {
       orderId: string;
@@ -333,6 +337,87 @@ export function createOrdersRepository(defaultDb: DbClient): OrdersRepository {
       }));
 
       return mapOrderDto(row, items);
+    },
+
+    async listOrdersForScope(scope, db = defaultDb) {
+      const conditions: string[] = [];
+      const values: unknown[] = [];
+
+      if (scope.customerId) {
+        values.push(scope.customerId);
+        conditions.push(`o.customer_id = $${values.length}`);
+      }
+      if (scope.restaurantId) {
+        values.push(scope.restaurantId);
+        conditions.push(`o.restaurant_id = $${values.length}`);
+      }
+      if (scope.riderId) {
+        values.push(scope.riderId);
+        conditions.push(
+          `EXISTS (
+             SELECT 1 FROM delivery_assignments da
+             WHERE da.order_id = o.id AND da.rider_id = $${values.length} AND da.status = 'ACTIVE'
+           )`
+        );
+      }
+
+      const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      const limit = Math.min(Math.max(scope.limit ?? 50, 1), 100);
+      values.push(limit);
+
+      const res = await db.query<{
+        id: string;
+        customer_id: string;
+        restaurant_id: string;
+        status: OrderStatus;
+        payment_status: PaymentStatus | null;
+        total_amount_minor: string;
+        currency: string;
+        assigned_rider_id: string | null;
+        created_at: Date;
+        updated_at: Date;
+      }>(
+        `SELECT o.id, o.customer_id, o.restaurant_id, o.status,
+                o.total_amount_minor, o.currency, o.created_at, o.updated_at,
+                (SELECT p.status FROM payments p WHERE p.order_id = o.id ORDER BY p.created_at DESC LIMIT 1) AS payment_status,
+                (SELECT da.rider_id FROM delivery_assignments da WHERE da.order_id = o.id AND da.status = 'ACTIVE' LIMIT 1) AS assigned_rider_id
+         FROM orders o
+         ${where}
+         ORDER BY o.created_at DESC
+         LIMIT $${values.length}`,
+        values
+      );
+
+      if (res.rows.length === 0) return [];
+
+      const orderIds = res.rows.map((r) => r.id);
+      const itemsRes = await db.query<{
+        order_id: string;
+        product_name: string;
+        quantity: number;
+        unit_price_minor: string;
+        line_total_minor: string;
+      }>(
+        `SELECT order_id, product_name, quantity, unit_price_minor, line_total_minor
+         FROM order_items
+         WHERE order_id = ANY($1::uuid[])
+         ORDER BY created_at ASC`,
+        [orderIds]
+      );
+
+      const itemsByOrder = new Map<string, OrderItemDTO[]>();
+      for (const i of itemsRes.rows) {
+        const list = itemsByOrder.get(i.order_id) ?? [];
+        list.push({
+          name: i.product_name,
+          quantity: i.quantity,
+          unit_price: fromMinorUnits(i.unit_price_minor),
+          line_total: fromMinorUnits(i.line_total_minor),
+        });
+        itemsByOrder.set(i.order_id, list);
+      }
+
+      return res.rows.map((row) => mapOrderDto(row, itemsByOrder.get(row.id) ?? []));
     },
 
     async updateStatusAndLog(params, tx) {

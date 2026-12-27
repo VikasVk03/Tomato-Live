@@ -79,6 +79,19 @@ export async function registerOrderRoutes(
     }
   );
 
+  app.get(
+    '/api/orders',
+    {
+      preHandler: [authenticate],
+      schema: {
+        tags: ['Orders'],
+        summary: 'List orders scoped to the authenticated user (customer, restaurant, rider, or admin)',
+        security: [{ bearerAuth: [] }],
+      },
+    },
+    async (request) => service.listOrders(request.user)
+  );
+
   app.get<{ Params: { id: string } }>(
     '/api/orders/:id',
     {

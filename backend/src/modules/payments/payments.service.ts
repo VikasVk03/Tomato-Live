@@ -1,10 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { withTransaction } from '../../infrastructure/database/tx-manager.js';
 import type { Clock } from '../../shared/clock.js';
 import { NotFoundError, UnauthorizedError, UnprocessableError } from '../../shared/errors.js';
 import { toMinorUnits } from '../../shared/money.js';
 import type { PaymentsRepository } from './payments.repository.js';
-import { verifyWebhookSignature } from './webhook-verifier.js';
+import { computeWebhookSignatureHex, verifyWebhookSignature } from './webhook-verifier.js';
 
 export interface PaymentWebhookPayload {
   id: string;
@@ -29,7 +30,36 @@ export interface WebhookHandleResult {
 }
 
 export function createPaymentsService(deps: PaymentsServiceDeps) {
-  return {
+  const service = {
+    async simulateCustomerPayment(params: {
+      orderId: string;
+      amount: number;
+      method?: string;
+    }): Promise<{ order_id: string; payment_status: 'SUCCEEDED'; method: string; duplicate: boolean }> {
+      const payload: PaymentWebhookPayload = {
+        id: `demo_pay_${randomUUID()}`,
+        type: 'payment.succeeded',
+        data: {
+          order_id: params.orderId,
+          amount: params.amount,
+        },
+      };
+      const rawBody = JSON.stringify(payload);
+      const ts = Math.floor(deps.clock.now().getTime() / 1000);
+      const sig = computeWebhookSignatureHex(deps.webhookSecret, ts, rawBody);
+      const res = await service.handleWebhook({
+        rawBody,
+        signatureHeader: `t=${ts},v1=${sig}`,
+        payload,
+      });
+      return {
+        order_id: params.orderId,
+        payment_status: 'SUCCEEDED',
+        method: params.method ?? 'UPI',
+        duplicate: res.duplicate,
+      };
+    },
+
     async handleWebhook(params: {
       rawBody: Buffer | string;
       signatureHeader: string | undefined;
@@ -93,6 +123,7 @@ export function createPaymentsService(deps: PaymentsServiceDeps) {
       });
     },
   };
+  return service;
 }
 
 export type PaymentsService = ReturnType<typeof createPaymentsService>;

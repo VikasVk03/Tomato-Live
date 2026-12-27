@@ -19,8 +19,21 @@ export interface OrderDispatchContext {
   restaurantId: string;
   restaurantLat: number;
   restaurantLng: number;
+  deliveryLat?: number;
+  deliveryLng?: number;
   hasActiveAssignment: boolean;
   hasPendingOffer: boolean;
+}
+
+export interface RiderActiveRouteSummary {
+  riderId: string;
+  capacity: number;
+  occupied: number;
+  activeOrders: Array<{
+    orderId: string;
+    pickup: { lat: number; lng: number };
+    dropoff: { lat: number; lng: number };
+  }>;
 }
 
 export type ReserveOfferResult =

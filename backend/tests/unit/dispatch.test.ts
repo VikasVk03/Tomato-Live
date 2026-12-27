@@ -80,7 +80,7 @@ describe('Slice 07 — Dispatch Service', () => {
       attempt: 1,
     });
 
-    expect(outcome).toEqual({ status: 'OFFERED', offerId: 'offer-2', riderId: 'r-2' });
+    expect(outcome).toMatchObject({ status: 'OFFERED', offerId: 'offer-2', riderId: 'r-2' });
     expect(onOfferCreated).toHaveBeenCalledTimes(1);
   });
 

@@ -24,6 +24,7 @@ import { registerTrackingRoutes } from './modules/tracking/tracking.routes.js';
 import type { TrackingService } from './modules/tracking/tracking.service.js';
 import { registerAuthPlugin } from './plugins/auth.js';
 import { registerErrorHandler } from './plugins/error-handler.js';
+import { registerRateLimitPlugin } from './plugins/rate-limit.js';
 import { registerSwagger } from './plugins/swagger.js';
 
 export interface AppDependencies {
@@ -72,6 +73,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   await registerSwagger(app);
   registerErrorHandler(app);
   await registerAuthPlugin(app, deps.env);
+  await registerRateLimitPlugin(app, deps.env);
   await registerHealthRoutes(app, deps.health);
 
   if (deps.authRepo) {
@@ -87,7 +89,10 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   }
 
   if (deps.paymentsService) {
-    await registerPaymentRoutes(app, deps.paymentsService);
+    await registerPaymentRoutes(app, deps.paymentsService, {
+      ...(deps.ordersService ? { ordersService: deps.ordersService } : {}),
+      enableDemoPay: deps.env.ENABLE_EVAL_HOOKS || deps.env.NODE_ENV !== 'production',
+    });
   }
 
   if (deps.ridersService) {

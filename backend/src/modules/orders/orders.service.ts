@@ -171,6 +171,34 @@ export function createOrdersService(deps: OrdersServiceDeps) {
       return order;
     },
 
+    async listOrders(actor: AuthTokenPayload): Promise<{ orders: OrderDTO[] }> {
+      if (actor.role === 'admin') {
+        return { orders: await deps.repo.listOrdersForScope({ limit: 50 }) };
+      }
+      if (actor.role === 'restaurant' && actor.restaurant_id) {
+        return {
+          orders: await deps.repo.listOrdersForScope({
+            restaurantId: actor.restaurant_id,
+            limit: 50,
+          }),
+        };
+      }
+      if (actor.role === 'rider' && actor.rider_id) {
+        return {
+          orders: await deps.repo.listOrdersForScope({ riderId: actor.rider_id, limit: 50 }),
+        };
+      }
+      if (actor.role === 'customer' && actor.customer_id) {
+        return {
+          orders: await deps.repo.listOrdersForScope({
+            customerId: actor.customer_id,
+            limit: 50,
+          }),
+        };
+      }
+      throw new ForbiddenError('FORBIDDEN', 'Role scope is missing.');
+    },
+
     async transitionStatus(
       actor: AuthTokenPayload,
       orderId: string,

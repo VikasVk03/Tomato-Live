@@ -8,11 +8,20 @@ import type {
   OrderDispatchContext,
   RejectOfferResult,
   ReserveOfferResult,
+  RiderActiveRouteSummary,
   RiderOfferDTO,
 } from './dispatch.types.js';
 
 export interface DispatchRepository {
   findOrderForDispatch(orderId: string, db?: DbClient): Promise<OrderDispatchContext | null>;
+  getSurgeMetrics?(
+    offlineSec: number,
+    db?: DbClient
+  ): Promise<{ pendingReadyOrders: number; onlineRiders: number }>;
+  getRiderCandidateStates?(
+    riderIds: string[],
+    db?: DbClient
+  ): Promise<RiderActiveRouteSummary[]>;
   reserveCapacityAndCreateOffer(params: {
     orderId: string;
     riderId: string;
@@ -48,6 +57,8 @@ export function createDispatchRepository(pool: pg.Pool): DispatchRepository {
         restaurant_id: string;
         restaurant_lat: number;
         restaurant_lng: number;
+        delivery_lat: number;
+        delivery_lng: number;
         has_active_assignment: boolean;
         has_pending_offer: boolean;
       }>(
@@ -56,6 +67,8 @@ export function createDispatchRepository(pool: pg.Pool): DispatchRepository {
                 o.restaurant_id,
                 r.latitude AS restaurant_lat,
                 r.longitude AS restaurant_lng,
+                o.delivery_latitude AS delivery_lat,
+                o.delivery_longitude AS delivery_lng,
                 EXISTS (
                   SELECT 1 FROM delivery_assignments da
                   WHERE da.order_id = o.id AND da.status = 'ACTIVE'
@@ -78,9 +91,90 @@ export function createDispatchRepository(pool: pg.Pool): DispatchRepository {
         restaurantId: row.restaurant_id,
         restaurantLat: row.restaurant_lat,
         restaurantLng: row.restaurant_lng,
+        deliveryLat: row.delivery_lat,
+        deliveryLng: row.delivery_lng,
         hasActiveAssignment: row.has_active_assignment,
         hasPendingOffer: row.has_pending_offer,
       };
+    },
+
+    async getSurgeMetrics(offlineSec, db = pool) {
+      const demandRes = await db.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt
+         FROM orders o
+         WHERE o.status = 'READY'
+           AND NOT EXISTS (
+             SELECT 1 FROM delivery_assignments da
+             WHERE da.order_id = o.id AND da.status = 'ACTIVE'
+           )`
+      );
+      const supplyRes = await db.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt
+         FROM riders r
+         WHERE r.is_active = TRUE
+           AND r.is_online = TRUE
+           AND r.last_seen_at IS NOT NULL
+           AND r.last_seen_at >= now() - ($1 || ' seconds')::interval`,
+        [String(offlineSec)]
+      );
+      return {
+        pendingReadyOrders: demandRes.rows[0]?.cnt ?? 0,
+        onlineRiders: supplyRes.rows[0]?.cnt ?? 0,
+      };
+    },
+
+    async getRiderCandidateStates(riderIds, db = pool) {
+      if (riderIds.length === 0) return [];
+      const capRes = await db.query<{ id: string; capacity: number; occupied: number }>(
+        `SELECT r.id,
+                r.capacity,
+                COUNT(res.id) FILTER (WHERE res.status IN ('HELD', 'CONSUMED'))::int AS occupied
+         FROM riders r
+         LEFT JOIN rider_capacity_reservations res ON res.rider_id = r.id
+         WHERE r.id = ANY($1::uuid[])
+         GROUP BY r.id, r.capacity`,
+        [riderIds]
+      );
+
+      const routeRes = await db.query<{
+        rider_id: string;
+        order_id: string;
+        pickup_lat: number;
+        pickup_lng: number;
+        dropoff_lat: number;
+        dropoff_lng: number;
+      }>(
+        `SELECT res.rider_id,
+                o.id AS order_id,
+                rest.latitude AS pickup_lat,
+                rest.longitude AS pickup_lng,
+                o.delivery_latitude AS dropoff_lat,
+                o.delivery_longitude AS dropoff_lng
+         FROM rider_capacity_reservations res
+         JOIN orders o ON o.id = res.order_id
+         JOIN restaurants rest ON rest.id = o.restaurant_id
+         WHERE res.rider_id = ANY($1::uuid[])
+           AND res.status IN ('HELD', 'CONSUMED')`,
+        [riderIds]
+      );
+
+      const routeMap = new Map<string, RiderActiveRouteSummary['activeOrders']>();
+      for (const r of routeRes.rows) {
+        const list = routeMap.get(r.rider_id) ?? [];
+        list.push({
+          orderId: r.order_id,
+          pickup: { lat: r.pickup_lat, lng: r.pickup_lng },
+          dropoff: { lat: r.dropoff_lat, lng: r.dropoff_lng },
+        });
+        routeMap.set(r.rider_id, list);
+      }
+
+      return capRes.rows.map((row) => ({
+        riderId: row.id,
+        capacity: row.capacity,
+        occupied: row.occupied,
+        activeOrders: routeMap.get(row.id) ?? [],
+      }));
     },
 
     async reserveCapacityAndCreateOffer({ orderId, riderId, offerTimeoutSec, offlineSec }) {

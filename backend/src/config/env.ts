@@ -30,6 +30,12 @@ const envSchema = z.object({
 
   LLM_API_KEY: z.string().optional().default(''),
   LLM_TIMEOUT_MS: z.coerce.number().int().min(500).max(60000).default(10000),
+
+  RATE_LIMIT_ENABLED: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  RATE_LIMIT_MAX_PER_MIN: z.coerce.number().int().min(1).default(1000),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

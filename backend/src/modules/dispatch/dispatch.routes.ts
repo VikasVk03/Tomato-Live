@@ -6,6 +6,17 @@ export async function registerDispatchRoutes(
   app: FastifyInstance,
   service: DispatchService
 ): Promise<void> {
+  app.get(
+    '/api/dispatch/surge',
+    {
+      schema: {
+        tags: ['Dispatch & Offers'],
+        summary: 'Current live demand/supply surge multiplier (bonus feature)',
+      },
+    },
+    async () => service.getSurgeSnapshot()
+  );
+
   app.get<{ Params: { id: string } }>(
     '/api/riders/:id/offers',
     {

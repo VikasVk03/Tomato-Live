@@ -11,6 +11,8 @@ import type {
 interface RestaurantRow {
   id: string;
   name: string;
+  cuisine: string | null;
+  image_url: string | null;
   is_active: boolean;
   latitude: number;
   longitude: number;
@@ -25,6 +27,7 @@ interface MenuItemRow {
   category: string;
   price_minor: string;
   currency: string;
+  image_url: string | null;
   is_veg: boolean;
   is_available: boolean;
   created_at: Date;
@@ -40,6 +43,7 @@ function mapMenuItemDto(row: MenuItemRow): MenuItemDTO {
     category: row.category,
     price: fromMinorUnits(BigInt(row.price_minor)),
     currency: row.currency,
+    image_url: row.image_url,
     is_veg: row.is_veg,
     is_available: row.is_available,
     created_at: row.created_at.toISOString(),
@@ -90,6 +94,8 @@ export function createRestaurantsRepository(defaultDb: DbClient): RestaurantsRep
       const res = await db.query<RestaurantRow>(
         `SELECT r.id,
                 r.name,
+                r.cuisine,
+                r.image_url,
                 r.is_active,
                 r.latitude,
                 r.longitude,
@@ -98,7 +104,7 @@ export function createRestaurantsRepository(defaultDb: DbClient): RestaurantsRep
          LEFT JOIN menu_items mi ON mi.restaurant_id = r.id
          ${whereClause}
          GROUP BY r.id
-         ORDER BY r.name ASC
+         ORDER BY menu_count DESC, r.name ASC
          LIMIT $${values.length - 1} OFFSET $${values.length}`,
         values
       );
@@ -106,6 +112,8 @@ export function createRestaurantsRepository(defaultDb: DbClient): RestaurantsRep
       return res.rows.map((row) => ({
         id: row.id,
         name: row.name,
+        cuisine: row.cuisine,
+        image_url: row.image_url,
         is_active: row.is_active,
         location: { lat: row.latitude, lng: row.longitude },
         menu_count: row.menu_count,
@@ -116,6 +124,8 @@ export function createRestaurantsRepository(defaultDb: DbClient): RestaurantsRep
       const res = await db.query<RestaurantRow>(
         `SELECT r.id,
                 r.name,
+                r.cuisine,
+                r.image_url,
                 r.is_active,
                 r.latitude,
                 r.longitude,
@@ -132,6 +142,8 @@ export function createRestaurantsRepository(defaultDb: DbClient): RestaurantsRep
       return {
         id: row.id,
         name: row.name,
+        cuisine: row.cuisine,
+        image_url: row.image_url,
         is_active: row.is_active,
         location: { lat: row.latitude, lng: row.longitude },
         menu_count: row.menu_count,
@@ -155,7 +167,7 @@ export function createRestaurantsRepository(defaultDb: DbClient): RestaurantsRep
 
       const res = await db.query<MenuItemRow>(
         `SELECT id, restaurant_id, name, description, category, price_minor, currency,
-                is_veg, is_available, created_at, updated_at
+                image_url, is_veg, is_available, created_at, updated_at
          FROM menu_items
          ${whereClause}
          ORDER BY category ASC, name ASC`,
@@ -193,17 +205,18 @@ export function createRestaurantsRepository(defaultDb: DbClient): RestaurantsRep
       const priceMinor = toMinorUnits(input.price);
       const res = await db.query<MenuItemRow>(
         `INSERT INTO menu_items (
-           restaurant_id, name, description, category, price_minor, currency, is_veg, is_available
+           restaurant_id, name, description, category, price_minor, currency, image_url, is_veg, is_available
          )
-         VALUES ($1, $2, $3, $4, $5, 'INR', $6, $7)
+         VALUES ($1, $2, $3, $4, $5, 'INR', $6, $7, $8)
          RETURNING id, restaurant_id, name, description, category, price_minor, currency,
-                   is_veg, is_available, created_at, updated_at`,
+                   image_url, is_veg, is_available, created_at, updated_at`,
         [
           restaurantId,
           input.name.trim(),
           input.description?.trim() ?? null,
           input.category?.trim() || 'General',
           priceMinor.toString(),
+          input.image_url?.trim() ?? null,
           input.is_veg ?? true,
           input.is_available ?? true,
         ]
@@ -231,6 +244,10 @@ export function createRestaurantsRepository(defaultDb: DbClient): RestaurantsRep
         values.push(toMinorUnits(input.price).toString());
         sets.push(`price_minor = $${values.length}`);
       }
+      if (input.image_url !== undefined) {
+        values.push(input.image_url === null ? null : input.image_url.trim());
+        sets.push(`image_url = $${values.length}`);
+      }
       if (input.is_veg !== undefined) {
         values.push(input.is_veg);
         sets.push(`is_veg = $${values.length}`);
@@ -243,7 +260,7 @@ export function createRestaurantsRepository(defaultDb: DbClient): RestaurantsRep
       if (sets.length === 0) {
         const cur = await db.query<MenuItemRow>(
           `SELECT id, restaurant_id, name, description, category, price_minor, currency,
-                  is_veg, is_available, created_at, updated_at
+                  image_url, is_veg, is_available, created_at, updated_at
            FROM menu_items
            WHERE id = $1 AND restaurant_id = $2
            LIMIT 1`,
@@ -260,7 +277,7 @@ export function createRestaurantsRepository(defaultDb: DbClient): RestaurantsRep
          SET ${sets.join(', ')}
          WHERE id = $${values.length - 1} AND restaurant_id = $${values.length}
          RETURNING id, restaurant_id, name, description, category, price_minor, currency,
-                   is_veg, is_available, created_at, updated_at`,
+                   image_url, is_veg, is_available, created_at, updated_at`,
         values
       );
       return res.rows[0] ? mapMenuItemDto(res.rows[0]) : null;

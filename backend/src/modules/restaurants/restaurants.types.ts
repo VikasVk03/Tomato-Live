@@ -1,6 +1,8 @@
 export interface RestaurantDTO {
   id: string;
   name: string;
+  cuisine: string | null;
+  image_url: string | null;
   is_active: boolean;
   location: { lat: number; lng: number };
   menu_count: number;
@@ -14,6 +16,7 @@ export interface MenuItemDTO {
   category: string;
   price: number;
   currency: string;
+  image_url: string | null;
   is_veg: boolean;
   is_available: boolean;
   created_at: string;
@@ -34,6 +37,7 @@ export interface CreateMenuItemInput {
   description?: string;
   category?: string;
   price: number;
+  image_url?: string;
   is_veg?: boolean;
   is_available?: boolean;
 }
@@ -43,6 +47,7 @@ export interface UpdateMenuItemInput {
   description?: string | null;
   category?: string;
   price?: number;
+  image_url?: string | null;
   is_veg?: boolean;
   is_available?: boolean;
 }
