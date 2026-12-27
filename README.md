@@ -439,7 +439,17 @@ _Methodology: `backend/scripts/simulate.ts` runs **true batches of `SIM_CONCURRE
 | Render Free + Upstash + Prisma (SG) *(unbatched bug)*              |    300 |    `212/300` (70.7%) |   107 | `44/44` (0 failed) | `7085 / 13578 / 14203 ms`            |
 | Render Free + Upstash + Neon (SG) *(unbatched bug)*                |    300 |    `271/300` (90.3%) |    36 | `24/24` (0 failed) | `5741 / 13490 / 14207 ms`            |
 
-**What we discovered & fixed:** Earlier `simulate.ts` runs used `Array.from(..., async () => ...)`, which accidentally fired **all 300–400 requests at `t = 0 ms`** instead of batching by `20`, immediately saturating `DB_POOL_MAX=10` against `connectionTimeoutMillis=3000`. Once converted to lazy thunks (true batches of `20`), **Render Free (`0.1 vCPU`, `512 MB`) + Neon + Upstash achieved `400/400` orders (`100%` created, webhook, `ACCEPTED`, and `READY`), `0` `5xx` errors, and `398 ms` `p50` latency**!
+**What discovered & fixed:** Earlier `simulate.ts` runs used `Array.from(..., async () => ...)`, which accidentally fired **all 300–400 requests at `t = 0 ms`** instead of batching by `20`, immediately saturating `DB_POOL_MAX=10` against `connectionTimeoutMillis=3000`. Once converted to lazy thunks (true batches of `20`), **Render Free (`0.1 vCPU`, `512 MB`) + Neon + Upstash achieved `400/400` orders (`100%` created, webhook, `ACCEPTED`, and `READY`), `0` `5xx` errors, and `398 ms` `p50` latency**!
+
+### Free-Tier Hosting Limits & Observed Ceiling
+
+| Service (Free Tier) | Key Resource Constraint | Impact Under Heavy Simulation |
+| --- | --- | --- |
+| **Render Free Web Service** | `0.1` shared vCPU, `512 MB` RAM, spins down on idle; single process (`ENABLE_EMBEDDED_WORKER=true`) runs API + SSE + workers | Running `SIM_RIDERS=250 SIM_CONCURRENCY=25` fires **250 background GPS pings every 5s + 25 concurrent order lifecycles** simultaneously, queueing TLS handshakes past Node's `10,000 ms` `UND_ERR_CONNECT_TIMEOUT` |
+| **Upstash Redis Free** | Per-second/daily command quotas & TLS (`rediss://`) RTT | High-frequency GPS pings (`250 riders / 5s = 50 pings/s`), BullMQ polling, and Pub/Sub consume command quota quickly during sustained load tests |
+| **Neon PostgreSQL Free** | Serverless compute/connection limits & auto-suspend on idle | `DB_POOL_MAX=10` with `connectionTimeoutMillis=3000` bounds concurrency; cross-region runs (laptop → SG) saturate faster than co-located runs (Render SG → Neon SG) |
+
+> **Recommended safe Render Free simulator profile:** `SIM_RIDERS=100 SIM_ORDERS=400 SIM_CONCURRENCY=20` (verified `400/400`, `0` `5xx`, `398 ms` `p50`). Note that `simulate.ts`'s background `setInterval` loop currently fires all rider pings unbatched every `5s`; for `250+` riders on free-tier hosting, lower `SIM_CONCURRENCY` or stagger pings.
 
 ---
 
@@ -453,6 +463,39 @@ _Methodology: `backend/scripts/simulate.ts` runs **true batches of `SIM_CONCURRE
 | **Offer returns `410 OFFER_EXPIRED`**                | More than `30s` elapsed against PostgreSQL's `now()`; worker automatically releases capacity and re-dispatches the next rider.                                                                                |
 | **Swagger spins forever on `/api/orders/:id/track`** | Expected — SSE stays open until `DELIVERED`/`CANCELLED`. Test with `curl -N -H "Authorization: Bearer <JWT>" http://localhost:3000/api/orders/<ID>/track`.                                                    |
 | **OSRM rate-limits or times out**                    | `OsrmEtaCalculator` caches results for `20s` and automatically falls back to Haversine after `2500ms`. Leave `OSRM_BASE_URL` blank for zero external ETA dependencies.                                        |
+
+---
+
+## 🧠 Algorithms, Design Patterns & Concurrency
+
+### Algorithms Used
+
+| Algorithm / Technique | Where It Lives | Purpose |
+| --- | --- | --- |
+| **Expanding-Radius Geospatial Search** | `geo-index.ts`, `dispatch.service.ts` | Redis `GEO` (`GEOSEARCH` on sorted-set geohashes) expanding `3 → 6 → 12 → 15 km` to find nearest online riders |
+| **Haversine Great-Circle Distance** | `eta-calculator.ts`, `batch-matcher.ts` | Spherical lat/lng distance for ETA fallback and batching proximity checks |
+| **Greedy 2-Order Route Batching** | `batch-matcher.ts` | Matches a second order onto an active rider if pickup ≤ `2.0 km` and dropoff ≤ `2.5 km` |
+| **Surge-Aware Scoring** | `surge-scorer.ts` | Ranks candidate riders using live `pending_ready_orders / online_riders` demand-supply ratio |
+| **Spatial Quantization + TTL Caching** | `osrm-eta-calculator.ts` | Rounds coordinates (~100 m grid) and caches OSRM road-network ETAs for `20s` (2-leg before `PICKED_UP`, 1-leg after) |
+| **Canonical Lock Ordering** | `dispatch.repository.ts` | Always locks `orders → riders → rider_offers → rider_capacity_reservations → delivery_assignments` to prevent AB-BA deadlocks |
+| **Cryptographic Hashing & Constant-Time Compare** | `password.ts`, `webhook-verifier.ts`, `shared/hash.ts` | `scrypt` + `timingSafeEqual` for passwords, `HMAC-SHA256` for payment webhooks, `SHA-256` request hashing for idempotency |
+| **Fixed-Window Rate Limiting** | `rate-limit.ts` | Per-JWT `sub` (fallback IP) request counters via `@fastify/rate-limit` |
+| **Integer Minor-Unit Arithmetic** | `shared/money.ts` | Stores money in integer paise (`BIGINT`) to eliminate floating-point rounding bugs |
+| **Linear Interpolation (`lerp`)** | `frontend/src/components/LiveMap.tsx` | Smoothly animates rider markers via `requestAnimationFrame` between GPS pings |
+
+### Design & Concurrency Patterns
+
+- **Modular Monolith & Layered Architecture:** Strict feature modules (`Routes → Service → Repository`) inside one deployable repo.
+- **Factory + Dependency Injection:** Functions like `createOrdersService(deps)` inject `pool`, repos, and callbacks for isolated unit testing.
+- **Strategy & Graceful Degradation:** Pluggable `EtaCalculator` (OSRM → Haversine fallback) and AI support (Gemini 2.5 Flash tool calling → deterministic fallback).
+- **State Machine:** Single source of truth for legal order transitions and role rules (`order-state-machine.ts`).
+- **Transactional Outbox + `SKIP LOCKED`:** Commits `orders.status = 'READY'` and `outbox_events` atomically; poller uses `FOR UPDATE SKIP LOCKED` and deterministic BullMQ `jobId: outbox_<id>`.
+- **Idempotency & Consumer Dedup:** `UNIQUE(scope, idempotency_key)`, `UNIQUE(provider, provider_event_id)`, and `inbox_events`.
+- **Observer / Pub-Sub:** Redis Pub/Sub (`tracking:order:{id}`) broadcasts location/ETA events to SSE clients via a dedicated `redisSub` connection.
+- **Two-Phase Capacity Hold (`HELD → CONSUMED / RELEASED`)** + **partial unique indexes** (`uq_one_pending_offer_per_order`, `uq_one_active_assignment_per_order`).
+- **Single Authoritative Clock:** PostgreSQL `now()` enforces 30-second offer expiry (`410 OFFER_EXPIRED`).
+- **Atomic Redis Lua Script:** Rejects out-of-order GPS pings while updating `GEOADD`, `rider:location:{id}` (`600s` TTL), and `rider:last_seen:{id}` (`60s` TTL).
+- **Batched SQL (`UNNEST`):** Bulk actor seeding in `eval.service.ts` cuts ~330 sequential inserts down to ≤ `7` queries.
 
 ---
 
