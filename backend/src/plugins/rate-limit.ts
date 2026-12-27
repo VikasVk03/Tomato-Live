@@ -29,9 +29,17 @@ export async function registerRateLimitPlugin(
     max: (req) => getRouteMax(req, env.RATE_LIMIT_MAX_PER_MIN),
     allowList: (req) => isAllowlisted(req.url),
     keyGenerator: (req) => {
-      // Prefer authenticated user identity so NAT/shared IPs don't starve legitimate users
-      const user = req.user as { sub?: string } | undefined;
-      if (user?.sub) return `user:${user.sub}`;
+      // Verify Bearer JWT directly because rate-limit's keyGenerator runs in onRequest,
+      // before route-level authenticate populates req.user.
+      const auth = req.headers.authorization;
+      if (typeof auth === 'string' && auth.startsWith('Bearer ')) {
+        try {
+          const payload = app.jwt.verify<{ sub?: string }>(auth.slice(7).trim());
+          if (payload?.sub) return `user:${payload.sub}`;
+        } catch {
+          // Invalid or expired token falls back to IP bucket
+        }
+      }
       return `ip:${req.ip}`;
     },
     addHeaders: {

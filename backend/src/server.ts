@@ -27,6 +27,7 @@ import {
   createTrackingService,
 } from './modules/tracking/tracking.service.js';
 import { systemClock } from './shared/clock.js';
+import { startAllWorkers, type WorkerHandle } from './workers/start-workers.js';
 
 async function main(): Promise<void> {
   const env = parseEnv();
@@ -199,11 +200,29 @@ async function main(): Promise<void> {
     app.log.warn({ err }, 'Initial Redis connection failed; /ready will report not_ready');
   }
 
+  let embeddedWorkers: WorkerHandle | null = null;
+  if (env.ENABLE_EMBEDDED_WORKER) {
+    embeddedWorkers = startAllWorkers({
+      env,
+      pool,
+      geoIndex,
+      log: {
+        info: (obj, msg) => app.log.info(obj as object, msg),
+        warn: (obj, msg) => app.log.warn(obj as object, msg),
+        error: (obj, msg) => app.log.error(obj as object, msg),
+      },
+    });
+    app.log.info('Embedded dispatch workers started inside API process');
+  }
+
   const shutdown = async (signal: string): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
     app.log.info({ signal }, 'Graceful shutdown initiated');
     try {
+      if (embeddedWorkers) {
+        await embeddedWorkers.stop();
+      }
       await app.close();
       await Promise.allSettled([redisSub.quit(), redis.quit(), pool.end()]);
       app.log.info('Shutdown complete');

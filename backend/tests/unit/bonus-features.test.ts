@@ -47,6 +47,27 @@ describe('Bonus Features — Rate Limiting, Surge-Aware Assignment & 2-Order Bat
     expect(blocked.json().error.code).toBe('RATE_LIMITED');
     expect(typeof blocked.json().error.request_id).toBe('string');
 
+    // Different authenticated JWT users on the same IP get independent buckets
+    const tokenA = app.jwt.sign({ sub: 'user-a', role: 'rider', rider_id: 'r-a' });
+    const tokenB = app.jwt.sign({ sub: 'user-b', role: 'rider', rider_id: 'r-b' });
+    expect(
+      (await app.inject({ method: 'GET', url: '/api/test-rl', headers: { authorization: `Bearer ${tokenA}` } }))
+        .statusCode
+    ).toBe(200);
+    expect(
+      (await app.inject({ method: 'GET', url: '/api/test-rl', headers: { authorization: `Bearer ${tokenA}` } }))
+        .statusCode
+    ).toBe(200);
+    expect(
+      (await app.inject({ method: 'GET', url: '/api/test-rl', headers: { authorization: `Bearer ${tokenA}` } }))
+        .statusCode
+    ).toBe(429);
+    // User B still has a fresh bucket on the same IP
+    expect(
+      (await app.inject({ method: 'GET', url: '/api/test-rl', headers: { authorization: `Bearer ${tokenB}` } }))
+        .statusCode
+    ).toBe(200);
+
     await app.close();
   });
 

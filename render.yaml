@@ -1,0 +1,33 @@
+# Render Blueprint — Free-tier single-service deployment (Singapore)
+# Runs API + embedded BullMQ dispatch worker in one Web Service.
+services:
+  - type: web
+    name: tomato-live-api
+    runtime: node
+    region: singapore
+    plan: free
+    rootDir: backend
+    buildCommand: npm ci && npm run build
+    startCommand: npm run migrate && npm run start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ENABLE_EVAL_HOOKS
+        value: "true"
+      - key: ENABLE_EMBEDDED_WORKER
+        value: "true"
+      - key: PAYMENT_WEBHOOK_SECRET
+        value: whsec_aiopen_r2_test
+      - key: DB_POOL_MAX
+        value: "15"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: OSRM_BASE_URL
+        sync: false

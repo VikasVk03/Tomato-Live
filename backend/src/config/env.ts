@@ -22,6 +22,11 @@ const envSchema = z.object({
     .default('false')
     .transform((v) => v === 'true'),
 
+  ENABLE_EMBEDDED_WORKER: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+
   OFFER_TIMEOUT_SEC: z.coerce.number().int().min(1).default(30),
   RIDER_OFFLINE_SEC: z.coerce.number().int().min(1).default(60),
   DISPATCH_INITIAL_RADIUS_KM: z.coerce.number().positive().default(3),

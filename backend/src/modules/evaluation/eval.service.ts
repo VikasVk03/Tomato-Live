@@ -22,6 +22,11 @@ export interface EvalSeeder {
   seedActors(input: SeedActorsInput): Promise<SeedActorsResult>;
 }
 
+/**
+ * Seeds riders, restaurants, and customers using batched PostgreSQL UNNEST inserts.
+ * Reduces ~330 sequential round-trips (for 100R/10Rest/50C) to <= 7 queries total,
+ * dramatically lowering latency on remote cloud databases (Prisma Postgres, Neon, Render).
+ */
 export function createEvalSeeder(
   pool: pg.Pool,
   signToken: (payload: AuthTokenPayload) => string
@@ -36,87 +41,123 @@ export function createEvalSeeder(
         const restaurants: SeedActorsResult['restaurants'] = [];
         const customers: SeedActorsResult['customers'] = [];
 
-        for (let i = 0; i < input.riders; i++) {
-          const email = `rider-${batchTag}-${i}@eval.tomato.local`;
+        // 1. Batch-insert Riders (2 queries instead of 2*N)
+        if (input.riders > 0) {
+          const emails = Array.from(
+            { length: input.riders },
+            (_, i) => `rider-${batchTag}-${i}@eval.tomato.local`
+          );
           const userRes = await client.query<{ id: string }>(
             `INSERT INTO users (email, password_hash, role, status)
-             VALUES ($1, $2, 'rider', 'ACTIVE')
+             SELECT e, $2, 'rider', 'ACTIVE'
+             FROM UNNEST($1::text[]) AS e
              RETURNING id`,
-            [email, sharedPasswordHash]
+            [emails, sharedPasswordHash]
           );
-          const userId = userRes.rows[0]!.id;
+          const userIds = userRes.rows.map((r) => r.id);
 
-          const riderRes = await client.query<{ id: string; capacity: number }>(
+          const riderRes = await client.query<{ id: string; user_id: string; capacity: number }>(
             `INSERT INTO riders (user_id, capacity, is_active, is_online)
-             VALUES ($1, $2, TRUE, TRUE)
-             RETURNING id, capacity`,
-            [userId, input.rider_capacity]
+             SELECT u_id, $2, TRUE, TRUE
+             FROM UNNEST($1::uuid[]) AS u_id
+             RETURNING id, user_id, capacity`,
+            [userIds, input.rider_capacity]
           );
-          const rider = riderRes.rows[0]!;
-          const token = signToken({
-            sub: userId,
-            role: 'rider',
-            rider_id: rider.id,
-          });
-          riders.push({ id: rider.id, token, capacity: rider.capacity });
+
+          for (const rider of riderRes.rows) {
+            riders.push({
+              id: rider.id,
+              capacity: rider.capacity,
+              token: signToken({
+                sub: rider.user_id,
+                role: 'rider',
+                rider_id: rider.id,
+              }),
+            });
+          }
         }
 
-        for (let i = 0; i < input.restaurants; i++) {
-          const email = `restaurant-${batchTag}-${i}@eval.tomato.local`;
+        // 2. Batch-insert Restaurants (3 queries instead of 3*N)
+        if (input.restaurants > 0) {
+          const emails = Array.from(
+            { length: input.restaurants },
+            (_, i) => `restaurant-${batchTag}-${i}@eval.tomato.local`
+          );
+          const names = Array.from(
+            { length: input.restaurants },
+            (_, i) => `Eval Restaurant ${batchTag}-${i}`
+          );
+
           const userRes = await client.query<{ id: string }>(
             `INSERT INTO users (email, password_hash, role, status)
-             VALUES ($1, $2, 'restaurant', 'ACTIVE')
+             SELECT e, $2, 'restaurant', 'ACTIVE'
+             FROM UNNEST($1::text[]) AS e
              RETURNING id`,
-            [email, sharedPasswordHash]
+            [emails, sharedPasswordHash]
           );
-          const userId = userRes.rows[0]!.id;
+          const userIds = userRes.rows.map((r) => r.id);
 
           const restRes = await client.query<{ id: string }>(
             `INSERT INTO restaurants (name, is_active, latitude, longitude)
-             VALUES ($1, TRUE, $2, $3)
+             SELECT n, TRUE, $2, $3
+             FROM UNNEST($1::text[]) AS n
              RETURNING id`,
-            [`Eval Restaurant ${batchTag}-${i}`, input.near.lat, input.near.lng]
+            [names, input.near.lat, input.near.lng]
           );
-          const restaurantId = restRes.rows[0]!.id;
+          const restaurantIds = restRes.rows.map((r) => r.id);
 
           await client.query(
             `INSERT INTO restaurant_memberships (restaurant_id, user_id, member_role)
-             VALUES ($1, $2, 'OWNER')`,
-            [restaurantId, userId]
+             SELECT t.restaurant_id, t.user_id, 'OWNER'
+             FROM UNNEST($1::uuid[], $2::uuid[]) AS t(restaurant_id, user_id)`,
+            [restaurantIds, userIds]
           );
 
-          const token = signToken({
-            sub: userId,
-            role: 'restaurant',
-            restaurant_id: restaurantId,
-          });
-          restaurants.push({ id: restaurantId, token });
+          for (let i = 0; i < restaurantIds.length; i++) {
+            restaurants.push({
+              id: restaurantIds[i]!,
+              token: signToken({
+                sub: userIds[i]!,
+                role: 'restaurant',
+                restaurant_id: restaurantIds[i]!,
+              }),
+            });
+          }
         }
 
-        for (let i = 0; i < input.customers; i++) {
-          const email = `customer-${batchTag}-${i}@eval.tomato.local`;
+        // 3. Batch-insert Customers (2 queries instead of 2*N)
+        if (input.customers > 0) {
+          const emails = Array.from(
+            { length: input.customers },
+            (_, i) => `customer-${batchTag}-${i}@eval.tomato.local`
+          );
           const userRes = await client.query<{ id: string }>(
             `INSERT INTO users (email, password_hash, role, status)
-             VALUES ($1, $2, 'customer', 'ACTIVE')
+             SELECT e, $2, 'customer', 'ACTIVE'
+             FROM UNNEST($1::text[]) AS e
              RETURNING id`,
-            [email, sharedPasswordHash]
+            [emails, sharedPasswordHash]
           );
-          const userId = userRes.rows[0]!.id;
+          const userIds = userRes.rows.map((r) => r.id);
 
-          const custRes = await client.query<{ id: string }>(
+          const custRes = await client.query<{ id: string; user_id: string }>(
             `INSERT INTO customers (user_id)
-             VALUES ($1)
-             RETURNING id`,
-            [userId]
+             SELECT u_id
+             FROM UNNEST($1::uuid[]) AS u_id
+             RETURNING id, user_id`,
+            [userIds]
           );
-          const customerId = custRes.rows[0]!.id;
 
-          const token = signToken({
-            sub: userId,
-            role: 'customer',
-            customer_id: customerId,
-          });
-          customers.push({ id: customerId, token });
+          for (const cust of custRes.rows) {
+            customers.push({
+              id: cust.id,
+              token: signToken({
+                sub: cust.user_id,
+                role: 'customer',
+                customer_id: cust.id,
+              }),
+            });
+          }
         }
 
         return { riders, restaurants, customers };

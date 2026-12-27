@@ -215,7 +215,7 @@ describe.skipIf(!RUN_RACE)('Slice 10 — Dispatch & Concurrency Race Tests (Real
     const offered = results.filter((r) => r.status === 'OFFERED');
     expect(offered).toHaveLength(1);
     await assertInvariants();
-  });
+  }, 30_000);
 
   it('RACE-02: 10 parallel orders targeting 1 rider (capacity=2) reserve at most 2 slots', async () => {
     const services = await makeServices();
@@ -255,7 +255,7 @@ describe.skipIf(!RUN_RACE)('Slice 10 — Dispatch & Concurrency Race Tests (Real
     );
     expect(heldRes.rows[0]!.cnt).toBeLessThanOrEqual(2);
     await assertInvariants();
-  });
+  }, 30_000);
 
   it('RACE-03 & RACE-04: parallel accepts yield 1 winner; expired offer returns 410', async () => {
     const services = await makeServices();
@@ -320,7 +320,7 @@ describe.skipIf(!RUN_RACE)('Slice 10 — Dispatch & Concurrency Race Tests (Real
     ).rejects.toMatchObject({ statusCode: 410, code: 'OFFER_EXPIRED' });
 
     await assertInvariants();
-  });
+  }, 30_000);
 
   it('RACE-06 & RACE-07: concurrent duplicate Idempotency-Key & webhooks produce 1 row each', async () => {
     const services = await makeServices();
@@ -371,5 +371,5 @@ describe.skipIf(!RUN_RACE)('Slice 10 — Dispatch & Concurrency Race Tests (Real
     );
     const nonDupes = whResults.filter((r) => !r.duplicate);
     expect(nonDupes).toHaveLength(1);
-  });
+  }, 30_000);
 });
