@@ -80,10 +80,9 @@ export interface CartItem {
 }
 
 export interface EtaSnapshot {
-  eta_seconds: number;
-  eta_minutes: number;
+  estimated_minutes: number;
   distance_km: number;
-  leg?: string;
+  updated_at?: string;
 }
 
 export interface TrackingSnapshot {
@@ -92,8 +91,7 @@ export interface TrackingSnapshot {
   payment_status?: PaymentStatus;
   restaurant_location?: { lat: number; lng: number };
   delivery_location?: { lat: number; lng: number };
-  rider_id?: string | null;
-  rider_location?: { lat: number; lng: number; received_at?: string } | null;
+  rider?: { id: string; lat: number; lng: number; received_at?: string } | null;
   eta?: EtaSnapshot | null;
   updated_at?: string;
 }

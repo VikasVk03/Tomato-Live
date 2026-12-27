@@ -264,9 +264,9 @@ export const api = {
       }) => void;
       onEta: (data: {
         order_id: string;
-        eta_seconds: number;
-        eta_minutes: number;
+        estimated_minutes: number;
         distance_km: number;
+        updated_at?: string;
       }) => void;
       onError?: (err: Error) => void;
       onConnected?: () => void;

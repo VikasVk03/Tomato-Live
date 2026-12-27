@@ -113,13 +113,16 @@ export function createTrackingService(deps: {
         ? await deps.geoIndex.getRiderLocation(row.assignedRiderId)
         : null;
 
-      const eta = deps.etaCalculator.calculate({
+      const etaInput = {
         status: row.status,
         riderLocation: loc ? { lat: loc.lat, lng: loc.lng } : null,
         restaurantLocation: { lat: row.restaurantLat, lng: row.restaurantLng },
         deliveryLocation: { lat: row.deliveryLat, lng: row.deliveryLng },
         now: deps.clock.now(),
-      });
+      };
+      const eta = deps.etaCalculator.calculateAsync
+        ? await deps.etaCalculator.calculateAsync(etaInput)
+        : deps.etaCalculator.calculate(etaInput);
 
       return {
         order_id: row.orderId,
@@ -140,13 +143,16 @@ export function createTrackingService(deps: {
     async computeEtaForOrder(orderId: string, riderLocation: { lat: number; lng: number }): Promise<EtaResult | null> {
       const row = await deps.repo.findOrderForTracking(orderId);
       if (!row) return null;
-      return deps.etaCalculator.calculate({
+      const etaInput = {
         status: row.status,
         riderLocation,
         restaurantLocation: { lat: row.restaurantLat, lng: row.restaurantLng },
         deliveryLocation: { lat: row.deliveryLat, lng: row.deliveryLng },
         now: deps.clock.now(),
-      });
+      };
+      return deps.etaCalculator.calculateAsync
+        ? deps.etaCalculator.calculateAsync(etaInput)
+        : deps.etaCalculator.calculate(etaInput);
     },
   };
 }

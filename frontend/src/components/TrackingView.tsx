@@ -86,8 +86,8 @@ export function TrackingView({ orderId, initialOrder, onBack }: TrackingViewProp
         if (snap.payment_status) setPaymentStatus(snap.payment_status);
         if (snap.restaurant_location) setRestLoc(snap.restaurant_location);
         if (snap.delivery_location) setCustLoc(snap.delivery_location);
-        if (snap.rider_location) {
-          setRiderLoc({ lat: snap.rider_location.lat, lng: snap.rider_location.lng });
+        if (snap.rider) {
+          setRiderLoc({ lat: snap.rider.lat, lng: snap.rider.lng });
         }
         if (snap.eta) setEta(snap.eta);
       },
@@ -224,7 +224,9 @@ export function TrackingView({ orderId, initialOrder, onBack }: TrackingViewProp
                 <div className="flex items-center gap-3 rounded-xl bg-tomato-50 px-4 py-2.5 text-tomato-700">
                   <Clock className="h-5 w-5" />
                   <div>
-                    <p className="text-lg font-extrabold leading-none">{eta.eta_minutes} min</p>
+                    <p className="text-lg font-extrabold leading-none">
+                      {eta.estimated_minutes} min
+                    </p>
                     <p className="mt-0.5 text-[11px] font-medium">
                       {eta.distance_km.toFixed(1)} km away
                     </p>

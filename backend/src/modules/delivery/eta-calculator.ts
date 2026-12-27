@@ -19,6 +19,13 @@ export interface EtaCalculator {
     deliveryLocation: GeoPoint;
     now: Date;
   }): EtaResult | null;
+  calculateAsync?(params: {
+    status: OrderStatus;
+    riderLocation: GeoPoint | null;
+    restaurantLocation: GeoPoint;
+    deliveryLocation: GeoPoint;
+    now: Date;
+  }): Promise<EtaResult | null>;
 }
 
 const EARTH_RADIUS_KM = 6371;

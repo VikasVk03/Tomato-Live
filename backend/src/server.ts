@@ -6,6 +6,7 @@ import { createRedisClient, pingRedis } from './infrastructure/redis/client.js';
 import { createRedisGeoIndex } from './infrastructure/redis/geo-index.js';
 import { createAuthRepository } from './modules/auth/auth.repository.js';
 import { createHaversineEtaCalculator } from './modules/delivery/eta-calculator.js';
+import { createOsrmEtaCalculator } from './modules/delivery/osrm-eta-calculator.js';
 import { createDispatchRepository } from './modules/dispatch/dispatch.repository.js';
 import { createDispatchService } from './modules/dispatch/dispatch.service.js';
 import { createEvalSeeder } from './modules/evaluation/eval.service.js';
@@ -34,7 +35,14 @@ async function main(): Promise<void> {
   const redisSub = createRedisClient(env);
   const geoIndex = createRedisGeoIndex(redis);
   const trackingPubSub = createRedisTrackingPubSub(redis, redisSub);
-  const etaCalculator = createHaversineEtaCalculator(env.AVG_SPEED_KMH);
+  const etaCalculator = env.OSRM_BASE_URL
+    ? createOsrmEtaCalculator({
+        baseUrl: env.OSRM_BASE_URL,
+        avgSpeedKmh: env.AVG_SPEED_KMH,
+        timeoutMs: env.OSRM_TIMEOUT_MS,
+        cacheTtlSec: env.OSRM_CACHE_TTL_SEC,
+      })
+    : createHaversineEtaCalculator(env.AVG_SPEED_KMH);
 
   const authRepo = createAuthRepository(pool);
   const restaurantsRepo = createRestaurantsRepository(pool);

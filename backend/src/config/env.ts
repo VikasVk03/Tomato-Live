@@ -27,6 +27,9 @@ const envSchema = z.object({
   DISPATCH_INITIAL_RADIUS_KM: z.coerce.number().positive().default(3),
   DISPATCH_MAX_RADIUS_KM: z.coerce.number().positive().default(15),
   AVG_SPEED_KMH: z.coerce.number().positive().default(25),
+  OSRM_BASE_URL: z.string().optional().default(''),
+  OSRM_TIMEOUT_MS: z.coerce.number().int().min(200).max(15000).default(2500),
+  OSRM_CACHE_TTL_SEC: z.coerce.number().int().min(0).max(300).default(20),
 
   LLM_API_KEY: z.string().optional().default(''),
   LLM_TIMEOUT_MS: z.coerce.number().int().min(500).max(60000).default(10000),
