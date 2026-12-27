@@ -1,0 +1,821 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tomato Live — IcePanel-Style C4 Architecture Explorer</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --bg-grid: #151c2b;
+      --panel: #111827;
+      --panel-2: #172033;
+      --border: #263249;
+      --text: #e6edf7;
+      --muted: #8fa0bc;
+      --accent: #38bdf8;
+      --person: #0284c7;
+      --system: #7c3aed;
+      --container: #2563eb;
+      --component: #0d9488;
+      --db: #d97706;
+      --redis: #dc2626;
+      --external: #475569;
+      --async: #f59e0b;
+      --pubsub: #34d399;
+      --sync: #60a5fa;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    /* Header */
+    header {
+      height: 54px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px;
+      gap: 12px;
+      z-index: 20;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 14px;
+      white-space: nowrap;
+    }
+    .brand .dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: linear-gradient(135deg, #f97316, #ef4444);
+      box-shadow: 0 0 10px rgba(249,115,22,0.7);
+    }
+    .levels {
+      display: flex;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 3px;
+      gap: 2px;
+    }
+    .level-btn {
+      background: transparent;
+      color: var(--muted);
+      border: 0;
+      padding: 5px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .level-btn.active {
+      background: var(--accent);
+      color: #06101c;
+    }
+    .level-btn:hover:not(.active) { color: var(--text); background: var(--panel-2); }
+    .toolbar-right { display: flex; align-items: center; gap: 8px; }
+    .btn {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .btn.active { background: rgba(56,189,248,0.18); border-color: var(--accent); color: var(--accent); }
+    select.btn { padding-right: 22px; }
+
+    /* Main workspace */
+    .workspace {
+      flex: 1;
+      display: flex;
+      position: relative;
+      overflow: hidden;
+    }
+    .canvas-wrap {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+      background-color: var(--bg);
+      background-image: radial-gradient(var(--bg-grid) 1px, transparent 1px);
+      background-size: 22px 22px;
+      cursor: grab;
+    }
+    .canvas-wrap:active { cursor: grabbing; }
+    svg#scene { width: 100%; height: 100%; display: block; }
+
+    /* Legend & Flow bar */
+    .legend {
+      position: absolute;
+      left: 14px;
+      bottom: 14px;
+      background: rgba(17,24,39,0.92);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      display: flex;
+      gap: 14px;
+      font-size: 11px;
+      color: var(--muted);
+      backdrop-filter: blur(6px);
+      pointer-events: none;
+    }
+    .legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .swatch { width: 16px; height: 3px; border-radius: 2px; display: inline-block; }
+    .swatch.dashed { background: repeating-linear-gradient(90deg, var(--async) 0 5px, transparent 5px 8px); }
+    .swatch.dotted { background: repeating-linear-gradient(90deg, var(--pubsub) 0 3px, transparent 3px 6px); }
+
+    .flow-banner {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      max-width: 480px;
+      background: rgba(17,24,39,0.94);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 12px;
+      display: none;
+      backdrop-filter: blur(6px);
+      z-index: 10;
+    }
+    .flow-banner.show { display: block; }
+    .flow-banner .step-tag {
+      display: inline-block;
+      background: rgba(56,189,248,0.16);
+      color: var(--accent);
+      padding: 2px 7px;
+      border-radius: 99px;
+      font-size: 10px;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+    .flow-controls { display: flex; gap: 6px; margin-top: 8px; }
+
+    /* Inspector */
+    aside#inspector {
+      width: 340px;
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      padding: 16px;
+      gap: 14px;
+      z-index: 15;
+    }
+    .badge {
+      display: inline-block;
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 99px;
+      color: #fff;
+    }
+    aside h2 { font-size: 16px; margin-top: 6px; }
+    aside p.desc { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+    .section { border-top: 1px solid var(--border); padding-top: 12px; }
+    .section h3 {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .pill-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pill {
+      font-size: 11px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #cbd5e1;
+    }
+    .edge-item {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 9px;
+      margin-bottom: 6px;
+      font-size: 11.5px;
+      line-height: 1.4;
+    }
+    .edge-item strong { color: var(--text); }
+    .edge-item .meta { color: var(--muted); font-size: 10.5px; }
+    .empty-state {
+      color: var(--muted);
+      font-size: 12.5px;
+      line-height: 1.6;
+      padding: 12px;
+      border: 1px dashed var(--border);
+      border-radius: 8px;
+    }
+
+    /* SVG styles */
+    .node-group { cursor: pointer; transition: opacity 0.2s; }
+    .node-group.dim { opacity: 0.22; }
+    .node-card {
+      rx: 10; ry: 10;
+      fill: #131c2e;
+      stroke-width: 1.8;
+      filter: drop-shadow(0 6px 14px rgba(0,0,0,0.45));
+    }
+    .node-group:hover .node-card { stroke: var(--accent) !important; stroke-width: 2.5; }
+    .node-group.selected .node-card { stroke: #fff !important; stroke-width: 2.8; }
+    .node-group.active-flow .node-card {
+      stroke: #38bdf8 !important;
+      stroke-width: 3;
+      filter: drop-shadow(0 0 14px rgba(56,189,248,0.65));
+    }
+    .node-title { fill: #f1f5f9; font-size: 12.5px; font-weight: 700; }
+    .node-tech { fill: #93c5fd; font-size: 10px; font-family: ui-monospace, Menlo, monospace; }
+    .node-sub { fill: #94a3b8; font-size: 10px; }
+    .edge-line { fill: none; stroke-width: 1.8; transition: opacity 0.2s, stroke-width 0.2s; }
+    .edge-line.dim { opacity: 0.12; }
+    .edge-line.highlight { stroke-width: 2.8; opacity: 1; }
+    .edge-label-bg { fill: #0b0f17; opacity: 0.92; rx: 4; }
+    .edge-label { fill: #cbd5e1; font-size: 9.5px; font-weight: 600; }
+    .edge-label-group.dim { opacity: 0.12; }
+    .boundary-rect {
+      fill: rgba(30,41,59,0.28);
+      stroke: #334155;
+      stroke-width: 1.4;
+      stroke-dasharray: 6 4;
+      rx: 14;
+    }
+    .boundary-title { fill: #94a3b8; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+    .packet { fill: #38bdf8; filter: drop-shadow(0 0 6px #38bdf8); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="dot"></span>
+      <span>Tomato Live — C4 Architecture Explorer</span>
+    </div>
+    <div class="levels" role="tablist">
+      <button class="level-btn active" data-level="context">L1 Context</button>
+      <button class="level-btn" data-level="containers">L2 Containers</button>
+      <button class="level-btn" data-level="components">L3 Components</button>
+    </div>
+    <div class="toolbar-right">
+      <button class="btn" id="deployToggle" title="Toggle Production vs Render Free-Tier" style="display:none">Mode: Production Split</button>
+      <select class="btn" id="flowSelect" title="Play an animated flow">
+        <option value="">Animated Flow...</option>
+        <option value="place_order">1. Place Order (Idempotent)</option>
+        <option value="payment_webhook">2. HMAC Payment Webhook</option>
+        <option value="dispatch_flow">3. READY → Outbox → Dispatch</option>
+        <option value="tracking_flow">4. 5s GPS → ETA → SSE</option>
+        <option value="expiry_flow">5. 30s Expiry &amp; Re-dispatch</option>
+        <option value="ai_support">6. AI Support Tool Call</option>
+      </select>
+      <button class="btn" id="zoomOut">−</button>
+      <button class="btn" id="zoomIn">+</button>
+      <button class="btn" id="resetView">Reset</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <div class="canvas-wrap" id="canvasWrap">
+      <div class="flow-banner" id="flowBanner">
+        <span class="step-tag" id="flowStepTag">Step 1/4</span>
+        <div id="flowText" style="font-weight:600;margin-bottom:2px;"></div>
+        <div id="flowDetail" style="color:var(--muted);font-size:11.5px;"></div>
+        <div class="flow-controls">
+          <button class="btn" id="flowPlayBtn">Pause</button>
+          <button class="btn" id="flowNextBtn">Step →</button>
+          <button class="btn" id="flowStopBtn">Close</button>
+        </div>
+      </div>
+
+      <svg id="scene" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="arrow-sync" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#60a5fa" />
+          </marker>
+          <marker id="arrow-async" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#f59e0b" />
+          </marker>
+          <marker id="arrow-pubsub" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#34d399" />
+          </marker>
+        </defs>
+        <g id="viewport">
+          <g id="boundaries"></g>
+          <g id="edges"></g>
+          <g id="nodes"></g>
+          <g id="packets"></g>
+        </g>
+      </svg>
+
+      <div class="legend">
+        <span><i class="swatch" style="background:var(--sync)"></i>Sync HTTP / SQL</span>
+        <span><i class="swatch dashed"></i>Async Queue / Outbox</span>
+        <span><i class="swatch dotted"></i>Pub/Sub / SSE Stream</span>
+        <span>Click node to inspect · Drag to pan · Scroll to zoom</span>
+      </div>
+    </div>
+
+    <aside id="inspector">
+      <div class="empty-state">
+        <strong>Welcome to the IcePanel-style Explorer.</strong><br /><br />
+        Switch between <b>L1 Context</b>, <b>L2 Containers</b>, and <b>L3 Components</b> in the top bar.<br /><br />
+        Click any component to inspect its real code paths, responsibilities, failure boundary, and connected flows.
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    const TYPE_COLOR = {
+      person: '#0284c7',
+      system: '#7c3aed',
+      container: '#2563eb',
+      component: '#0d9488',
+      db: '#d97706',
+      redis: '#dc2626',
+      external: '#475569'
+    };
+
+    const MODELS = {
+      context: {
+        boundaries: [],
+        nodes: [
+          { id: 'cust', type: 'person', x: 60, y: 120, w: 200, h: 86, title: 'Customer', tech: 'Browser / React UI', sub: 'Browse, pay, live track, AI chat', desc: 'Places idempotent orders, tracks riders via SSE, and asks grounded AI support questions.', files: ['frontend/src/components/TrackingView.tsx'] },
+          { id: 'rest', type: 'person', x: 60, y: 250, w: 200, h: 86, title: 'Restaurant Staff', tech: 'Restaurant Portal', sub: 'Manage menu & mark READY', desc: 'Accepts paid orders, updates prep status to READY (triggering outbox dispatch), and manages menu items.', files: ['frontend/src/components/RestaurantDashboard.tsx'] },
+          { id: 'rider', type: 'person', x: 60, y: 380, w: 200, h: 86, title: 'Delivery Rider', tech: 'Rider App / Simulator', sub: 'GPS pings & offer accept', desc: 'Sends periodic GPS pings (5s backend/sim cadence; 4s in demo UI) and accepts/rejects dispatch offers.', files: ['frontend/src/components/RiderDashboard.tsx', 'backend/scripts/simulate.ts'] },
+          { id: 'payprov', type: 'external', x: 60, y: 520, w: 200, h: 82, title: 'Payment Provider', tech: 'Signed Webhook', sub: 'HMAC-SHA256 X-Signature', desc: 'Sends payment.succeeded events signed with t=<unix>,v1=<hex HMAC>. Verified idempotently with replay window.', files: ['backend/src/modules/payments/webhook-verifier.ts'] },
+          { id: 'tomato', type: 'system', x: 400, y: 240, w: 280, h: 170, title: 'Tomato Live Platform', tech: 'Node.js · Fastify · PG · Redis', sub: 'Order dispatch, tracking & AI support\n50,000 orders/day design target', desc: 'Modular monolith handling ACID order state transitions, transactional outbox dispatch, high-frequency Redis GEO ingestion, SSE live tracking, and read-only AI support.', files: ['backend/src/app.ts', 'backend/src/server.ts', 'backend/src/worker.ts'] },
+          { id: 'osrm', type: 'external', x: 820, y: 180, w: 220, h: 86, title: 'OSRM Route API', tech: 'HTTPS JSON (Optional)', sub: 'Road-network ETA calculation', desc: 'Optional external routing engine. Protected by 20s quantized cache, 2.5s timeout, and automatic Haversine fallback.', files: ['backend/src/modules/delivery/osrm-eta-calculator.ts'] },
+          { id: 'gemini', type: 'external', x: 820, y: 350, w: 220, h: 86, title: 'Gemini 2.5 Flash', tech: '@google/genai (Optional)', sub: 'Tool-calling AI support', desc: 'Generates grounded answers from read-only order/ETA tool calls. Falls back cleanly to deterministic answers when unconfigured.', files: ['backend/src/modules/support/support.llm.ts'] }
+        ],
+        edges: [
+          { from: 'cust', to: 'tomato', label: 'REST / SSE', kind: 'sync' },
+          { from: 'rest', to: 'tomato', label: 'REST / Transitions', kind: 'sync' },
+          { from: 'rider', to: 'tomato', label: 'GPS / Accept Offer', kind: 'sync' },
+          { from: 'payprov', to: 'tomato', label: 'HMAC Webhook', kind: 'sync' },
+          { from: 'tomato', to: 'osrm', label: 'Route ETA (2.5s)', kind: 'sync' },
+          { from: 'tomato', to: 'gemini', label: 'Tool-call prompt', kind: 'sync' }
+        ]
+      },
+      containers: {
+        boundaries: [
+          { id: 'b_app', x: 300, y: 70, w: 390, h: 460, title: 'Tomato Live Runtime (Production Split)' },
+          { id: 'b_data', x: 760, y: 120, w: 280, h: 360, title: 'Data Layer (Same Cloud Region)' }
+        ],
+        nodes: [
+          { id: 'spa', type: 'container', x: 40, y: 160, w: 200, h: 96, title: 'Frontend SPA', tech: 'React 18 · Vite · MapLibre', sub: 'Customer / Restaurant / Rider', desc: '3-role browser demo UI built with Tailwind CSS and OpenFreeMap MapLibre GL JS.', files: ['frontend/src/App.tsx', 'frontend/src/lib/api.ts'] },
+          { id: 'sim', type: 'person', x: 40, y: 340, w: 200, h: 86, title: 'Eval / Load Simulator', tech: 'tsx scripts/simulate.ts', sub: 'Concurrent N-order stress test', desc: 'Seeds actors via POST /api/eval/actors and runs full order + webhook + rider GPS lifecycles.', files: ['backend/scripts/simulate.ts'] },
+          { id: 'api', type: 'container', x: 340, y: 130, w: 310, h: 120, title: 'API Service', tech: 'Fastify HTTP + SSE Gateway', sub: 'npm run start · REST, JWT, /docs', desc: 'Handles synchronous API requests, HMAC webhooks, rate limiting, ETA calls, AI support, and SSE tracking streams via dedicated redisSub.', files: ['backend/src/server.ts', 'backend/src/app.ts'] },
+          { id: 'wrk', type: 'container', x: 340, y: 350, w: 310, h: 120, title: 'Worker Service', tech: 'BullMQ + Outbox Publisher', sub: 'npm run worker · Dispatch & Expiry', desc: 'Runs 200ms transactional outbox poller, async dispatch worker (surge + batching), offer-expiry worker, and 15s overdue sweep.', files: ['backend/src/worker.ts', 'backend/src/workers/start-workers.ts'] },
+          { id: 'pg', type: 'db', x: 790, y: 160, w: 220, h: 106, title: 'PostgreSQL 16', tech: 'pg Pool · 17 domain tables', sub: 'Neon / Local · ACID SoT', desc: 'Authoritative source of truth for orders, payments, offers, capacity reservations, assignments, outbox, and idempotency. (+ schema_migrations = 18 total).', files: ['backend/database/migrations/001_initial_schema.sql'] },
+          { id: 'redis', type: 'redis', x: 790, y: 330, w: 220, h: 106, title: 'Redis 7', tech: 'ioredis (TLS rediss://)', sub: 'GEO, TTL, BullMQ, Pub/Sub', desc: 'Stores derived rider GEO index, 60s last_seen freshness TTLs, 600s location cache, BullMQ queues, and Pub/Sub tracking channels.', files: ['backend/src/infrastructure/redis/client.ts', 'backend/src/infrastructure/redis/geo-index.ts'] },
+          { id: 'ext_api', type: 'external', x: 400, y: 560, w: 250, h: 74, title: 'OSRM & Gemini APIs', tech: 'Optional External HTTPS', sub: 'Graceful fallbacks built in', desc: 'Both external APIs are optional with local fallbacks (Haversine ETA, deterministic grounded AI answers).', files: ['backend/src/modules/delivery/osrm-eta-calculator.ts', 'backend/src/modules/support/support.service.ts'] }
+        ],
+        edges: [
+          { from: 'spa', to: 'api', label: 'REST + SSE', kind: 'sync' },
+          { from: 'sim', to: 'api', label: 'Load / Eval HTTP', kind: 'sync' },
+          { from: 'api', to: 'pg', label: 'ACID Tx + Outbox', kind: 'sync' },
+          { from: 'api', to: 'redis', label: 'Lua GEO / Publish', kind: 'sync' },
+          { from: 'redis', to: 'api', label: 'redisSub SSE', kind: 'pubsub' },
+          { from: 'wrk', to: 'pg', label: 'SKIP LOCKED / FOR UPDATE', kind: 'sync' },
+          { from: 'wrk', to: 'redis', label: 'BullMQ Consume / GEO', kind: 'async' },
+          { from: 'api', to: 'ext_api', label: 'HTTPS (Cached/Fallback)', kind: 'sync' }
+        ]
+      },
+      components: {
+        boundaries: [
+          { id: 'b_http', x: 240, y: 50, w: 540, h: 310, title: 'HTTP API & SSE Process' },
+          { id: 'b_async', x: 240, y: 390, w: 540, h: 210, title: 'Async Worker Pipeline' }
+        ],
+        nodes: [
+          { id: 'clients', type: 'person', x: 30, y: 170, w: 150, h: 86, title: 'Clients', tech: 'UI / Eval / Hooks', sub: 'REST & SSE', desc: 'Customer UI, Restaurant Portal, Rider App, Payment Provider webhooks, and Load Simulator.', files: ['frontend/src/lib/api.ts'] },
+          { id: 'plugins', type: 'component', x: 270, y: 86, w: 150, h: 78, title: 'Auth & RateLimit', tech: 'HS256 JWT + Bucket', sub: 'RBAC & BOLA guard', desc: 'Verifies HS256 JWTs, enforces role allowlists, and keys @fastify/rate-limit by verified JWT sub.', files: ['backend/src/plugins/auth.ts', 'backend/src/plugins/rate-limit.ts'] },
+          { id: 'orders', type: 'component', x: 450, y: 86, w: 150, h: 78, title: 'Orders Module', tech: 'State Machine', sub: 'Idempotency + Outbox', desc: 'Enforces legal transitions (PLACED→ACCEPTED→READY→PICKED_UP→DELIVERED) and writes outbox events atomically on READY.', files: ['backend/src/modules/orders/orders.service.ts', 'backend/src/modules/orders/order-state-machine.ts'] },
+          { id: 'payments', type: 'component', x: 620, y: 86, w: 140, h: 78, title: 'Payments', tech: 'HMAC-SHA256', sub: 'Replay + Dedup', desc: 'Raw-body signature verification, 300s replay check, amount check, and payment_webhook_events uniqueness.', files: ['backend/src/modules/payments/payments.service.ts'] },
+          { id: 'riders', type: 'component', x: 270, y: 200, w: 150, h: 78, title: 'Riders & GEO', tech: 'Redis Lua Script', sub: 'Out-of-order guard', desc: 'Atomically updates rider:location (600s TTL), riders:geo:active, and rider:last_seen (60s TTL).', files: ['backend/src/modules/riders/riders.service.ts'] },
+          { id: 'tracking', type: 'component', x: 450, y: 200, w: 150, h: 78, title: 'Tracking & ETA', tech: 'SSE + OSRM/Hav', sub: 'Dedicated redisSub', desc: 'Computes 2-leg/1-leg ETA with 20s cache and streams updates via Redis Pub/Sub to SSE clients.', files: ['backend/src/modules/tracking/tracking.service.ts', 'backend/src/modules/delivery/osrm-eta-calculator.ts'] },
+          { id: 'support', type: 'component', x: 620, y: 200, w: 140, h: 78, title: 'AI Support', tech: 'Gemini + Fallback', sub: 'Read-only tools', desc: 'BOLA-guarded tool calling against real order & ETA state. Never invents statuses.', files: ['backend/src/modules/support/support.service.ts'] },
+          { id: 'outbox', type: 'component', x: 270, y: 440, w: 150, h: 86, title: 'Outbox Publisher', tech: '200ms poll', sub: 'SKIP LOCKED', desc: 'Claims unpublished outbox_events and enqueues BullMQ jobs with deterministic jobId: outbox_<id>.', files: ['backend/src/workers/outbox.worker.ts'] },
+          { id: 'dispatch', type: 'component', x: 450, y: 440, w: 150, h: 86, title: 'Dispatch Worker', tech: 'Surge + Batching', sub: '3→6→12→15 km', desc: 'Scores nearby riders, locks orders→riders FOR UPDATE, holds capacity, creates 30s PENDING offer.', files: ['backend/src/workers/dispatch.worker.ts', 'backend/src/modules/dispatch/batch-matcher.ts'] },
+          { id: 'expiry', type: 'component', x: 620, y: 440, w: 140, h: 86, title: 'Expiry Worker', tech: '15s Sweep', sub: 'Release + Retry', desc: 'Expires overdue PENDING offers, releases HELD capacity reservations, and re-enqueues dispatch.', files: ['backend/src/workers/offer-expiry.worker.ts'] },
+          { id: 'pg', type: 'db', x: 860, y: 150, w: 170, h: 110, title: 'PostgreSQL 16', tech: '17 Domain Tables', sub: 'FOR UPDATE & Indexes', desc: 'Partial unique indexes enforce INV-01 (single active assignment) & single pending offer per order.', files: ['backend/database/migrations/001_initial_schema.sql'] },
+          { id: 'redis', type: 'redis', x: 860, y: 410, w: 170, h: 110, title: 'Redis 7', tech: 'GEO · BullMQ · PubSub', sub: 'Ephemeral state', desc: 'In-memory geospatial index, BullMQ job queues, and Pub/Sub tracking channels.', files: ['backend/src/infrastructure/redis/geo-index.ts'] }
+        ],
+        edges: [
+          { from: 'clients', to: 'plugins', label: 'JWT / Webhook', kind: 'sync' },
+          { from: 'plugins', to: 'orders', label: 'Authorized', kind: 'sync' },
+          { from: 'orders', to: 'pg', label: 'Tx + Outbox', kind: 'sync' },
+          { from: 'payments', to: 'pg', label: 'Mark SUCCEEDED', kind: 'sync' },
+          { from: 'riders', to: 'redis', label: 'Lua GEO', kind: 'sync' },
+          { from: 'riders', to: 'tracking', label: 'ETA + Publish', kind: 'pubsub' },
+          { from: 'tracking', to: 'redis', label: 'Pub/Sub', kind: 'pubsub' },
+          { from: 'redis', to: 'tracking', label: 'redisSub', kind: 'pubsub' },
+          { from: 'support', to: 'pg', label: 'Read-only tools', kind: 'sync' },
+          { from: 'outbox', to: 'pg', label: 'SKIP LOCKED', kind: 'sync' },
+          { from: 'outbox', to: 'redis', label: 'Enqueue jobId', kind: 'async' },
+          { from: 'redis', to: 'dispatch', label: 'Dispatch Job', kind: 'async' },
+          { from: 'dispatch', to: 'pg', label: 'Reserve + Offer', kind: 'sync' },
+          { from: 'expiry', to: 'pg', label: 'Expire + Release', kind: 'sync' },
+          { from: 'expiry', to: 'redis', label: 'Re-enqueue', kind: 'async' }
+        ]
+      }
+    };
+
+    const FLOWS = {
+      place_order: {
+        level: 'components',
+        steps: [
+          { from: 'clients', to: 'plugins', title: 'POST /api/orders + Idempotency-Key', detail: 'HS256 JWT verified; rate limit keyed by verified JWT sub.' },
+          { from: 'plugins', to: 'orders', title: 'Authorized Customer Request', detail: 'Validates schema, menu item prices from DB (or inline eval items).' },
+          { from: 'orders', to: 'pg', title: 'Single ACID Transaction', detail: 'Inserts idempotency_records, orders (PLACED), order_items, payments (PENDING).' }
+        ]
+      },
+      payment_webhook: {
+        level: 'components',
+        steps: [
+          { from: 'clients', to: 'plugins', title: 'POST /api/payments/webhook', detail: 'Allowlisted from rate limiter; raw JSON bytes preserved for HMAC.' },
+          { from: 'payments', to: 'pg', title: 'Verify HMAC + Dedup', detail: 'Checks X-Signature (300s window), amount match, UNIQUE(provider, event_id).' }
+        ]
+      },
+      dispatch_flow: {
+        level: 'components',
+        steps: [
+          { from: 'orders', to: 'pg', title: 'Order Marked READY', detail: 'Single Tx updates orders.status=READY and inserts DispatchRequested outbox event.' },
+          { from: 'outbox', to: 'pg', title: '200ms Outbox Poll', detail: 'Claims unpublished rows using FOR UPDATE SKIP LOCKED (batch <= 50).' },
+          { from: 'outbox', to: 'redis', title: 'Enqueue BullMQ Job', detail: 'Deterministic jobId: outbox_<event.id> absorbs crash-after-enqueue duplicates.' },
+          { from: 'redis', to: 'dispatch', title: 'Worker Picks Up Job', detail: 'Expands GEO radius (3→6→12→15 km) and scores surge + 2-order batching.' },
+          { from: 'dispatch', to: 'pg', title: 'Atomic Reservation', detail: 'Locks orders→riders FOR UPDATE, creates HELD reservation & 30s PENDING offer.' }
+        ]
+      },
+      tracking_flow: {
+        level: 'components',
+        steps: [
+          { from: 'clients', to: 'plugins', title: 'Rider GPS Ping (5s cadence)', detail: 'POST /api/riders/:id/location (demo UI auto-pings every 4s).' },
+          { from: 'riders', to: 'redis', title: 'Atomic Lua Script', detail: 'Rejects out-of-order seq/ts; updates GEOADD + 60s last_seen TTL.' },
+          { from: 'riders', to: 'tracking', title: 'Compute ETA (OSRM/Hav)', detail: '2-leg before PICKED_UP, 1-leg after. 20s cache, 2.5s timeout.' },
+          { from: 'tracking', to: 'redis', title: 'PUBLISH tracking:order:{id}', detail: 'Fans out rider_location and eta_update across API instances.' },
+          { from: 'redis', to: 'tracking', title: 'Dedicated redisSub Forward', detail: 'Pushes SSE events to connected customer clients (+ 15s heartbeat).' }
+        ]
+      },
+      expiry_flow: {
+        level: 'components',
+        steps: [
+          { from: 'expiry', to: 'pg', title: '15s Overdue Sweep', detail: 'Finds PENDING offers where expires_at <= now() (PostgreSQL clock).' },
+          { from: 'expiry', to: 'redis', title: 'Re-enqueue Dispatch', detail: 'Releases HELD capacity reservation and dispatches next nearest rider.' },
+          { from: 'redis', to: 'dispatch', title: 'Next Attempt Runs', detail: 'Excludes riders who rejected or timed out for this order.' }
+        ]
+      },
+      ai_support: {
+        level: 'components',
+        steps: [
+          { from: 'clients', to: 'plugins', title: 'POST /api/support/ask', detail: 'Strict 20 req/min rate limit + BOLA ownership check.' },
+          { from: 'support', to: 'pg', title: 'Read-Only Tool Calls', detail: 'Fetches real order status, payment status, history, and ETA. Never invents.' }
+        ]
+      }
+    };
+
+    let currentLevel = 'context';
+    let freeTierMode = false;
+    let selectedId = null;
+    let view = { x: 0, y: 0, k: 1 };
+    let dragging = false, dragStart = { x: 0, y: 0 }, viewStart = { x: 0, y: 0 };
+    let activeFlow = null, flowStep = 0, flowTimer = null, flowPlaying = true;
+
+    const svg = document.getElementById('scene');
+    const viewport = document.getElementById('viewport');
+    const gBound = document.getElementById('boundaries');
+    const gEdges = document.getElementById('edges');
+    const gNodes = document.getElementById('nodes');
+    const gPackets = document.getElementById('packets');
+    const inspector = document.getElementById('inspector');
+
+    function getModel() {
+      if (currentLevel === 'containers' && freeTierMode) {
+        return {
+          boundaries: [
+            { id: 'b_free', x: 300, y: 90, w: 390, h: 400, title: 'Render Free-Tier Single Container' },
+            { id: 'b_data', x: 760, y: 120, w: 280, h: 360, title: 'Managed Cloud (Singapore)' }
+          ],
+          nodes: [
+            MODELS.containers.nodes[0],
+            MODELS.containers.nodes[1],
+            { id: 'one', type: 'container', x: 340, y: 150, w: 310, h: 270, title: 'Single Node Process', tech: 'ENABLE_EMBEDDED_WORKER=true', sub: 'HTTP API + SSE Gateway\n+ Outbox Publisher (200ms)\n+ Dispatch & Expiry Workers\n+ Unified SIGTERM shutdown', desc: 'Cost-saving Render Free-Tier compromise (0.1 vCPU, 512 MB). Runs API and workers in one process.', files: ['render.yaml', 'backend/src/server.ts', 'backend/src/workers/start-workers.ts'] },
+            { ...MODELS.containers.nodes[4], title: 'Neon PostgreSQL 16', sub: 'Singapore · ACID SoT' },
+            { ...MODELS.containers.nodes[5], title: 'Upstash Redis 7', sub: 'TLS rediss:// · Singapore' },
+            MODELS.containers.nodes[6]
+          ],
+          edges: [
+            { from: 'spa', to: 'one', label: 'REST + SSE', kind: 'sync' },
+            { from: 'sim', to: 'one', label: 'Load / Eval HTTP', kind: 'sync' },
+            { from: 'one', to: 'pg', label: 'ACID Tx / SKIP LOCKED', kind: 'sync' },
+            { from: 'one', to: 'redis', label: 'GEO / BullMQ / PubSub', kind: 'async' },
+            { from: 'one', to: 'ext_api', label: 'HTTPS (Fallback)', kind: 'sync' }
+          ]
+        };
+      }
+      return MODELS[currentLevel];
+    }
+
+    function applyTransform() {
+      viewport.setAttribute('transform', `translate(${view.x}, ${view.y}) scale(${view.k})`);
+    }
+
+    function nodeCenter(n) { return { x: n.x + n.w / 2, y: n.y + n.h / 2 }; }
+
+    function edgePath(a, b, offset = 0) {
+      const ca = nodeCenter(a), cb = nodeCenter(b);
+      const dx = cb.x - ca.x, dy = cb.y - ca.y;
+      const horiz = Math.abs(dx) >= Math.abs(dy);
+      let x1, y1, x2, y2;
+      if (horiz) {
+        x1 = dx >= 0 ? a.x + a.w : a.x; y1 = ca.y + offset;
+        x2 = dx >= 0 ? b.x : b.x + b.w; y2 = cb.y + offset;
+        const mx = (x1 + x2) / 2;
+        return { d: `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`, lx: mx, ly: (y1 + y2) / 2 - 6 };
+      } else {
+        x1 = ca.x + offset; y1 = dy >= 0 ? a.y + a.h : a.y;
+        x2 = cb.x + offset; y2 = dy >= 0 ? b.y : b.y + b.h;
+        const my = (y1 + y2) / 2;
+        return { d: `M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`, lx: (x1 + x2) / 2, ly: my - 6 };
+      }
+    }
+
+    function svgEl(tag, attrs = {}) {
+      const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      return el;
+    }
+
+    function render() {
+      const model = getModel();
+      gBound.innerHTML = ''; gEdges.innerHTML = ''; gNodes.innerHTML = ''; gPackets.innerHTML = '';
+
+      model.boundaries.forEach(b => {
+        gBound.appendChild(svgEl('rect', { class: 'boundary-rect', x: b.x, y: b.y, width: b.w, height: b.h }));
+        const t = svgEl('text', { class: 'boundary-title', x: b.x + 14, y: b.y + 20 });
+        t.textContent = b.title;
+        gBound.appendChild(t);
+      });
+
+      const nodeMap = Object.fromEntries(model.nodes.map(n => [n.id, n]));
+      const pairCount = {};
+      model.edges.forEach((e, idx) => {
+        const key = [e.from, e.to].sort().join('::');
+        const c = pairCount[key] || 0;
+        pairCount[key] = c + 1;
+        const offset = c === 0 ? 0 : (c % 2 === 1 ? 14 : -14);
+        const p = edgePath(nodeMap[e.from], nodeMap[e.to], offset);
+        const color = e.kind === 'async' ? '#f59e0b' : e.kind === 'pubsub' ? '#34d399' : '#60a5fa';
+        const dash = e.kind === 'async' ? '7 4' : e.kind === 'pubsub' ? '3 4' : '';
+        const path = svgEl('path', {
+          id: `edge-${idx}`,
+          class: 'edge-line',
+          d: p.d,
+          stroke: color,
+          'marker-end': `url(#arrow-${e.kind})`,
+          ...(dash ? { 'stroke-dasharray': dash } : {})
+        });
+        gEdges.appendChild(path);
+
+        const lg = svgEl('g', { class: 'edge-label-group', 'data-idx': idx });
+        const tw = e.label.length * 5.8 + 12;
+        lg.appendChild(svgEl('rect', { class: 'edge-label-bg', x: p.lx - tw / 2, y: p.ly - 10, width: tw, height: 15 }));
+        const lt = svgEl('text', { class: 'edge-label', x: p.lx, y: p.ly + 1, 'text-anchor': 'middle' });
+        lt.textContent = e.label;
+        lg.appendChild(lt);
+        gEdges.appendChild(lg);
+      });
+
+      model.nodes.forEach(n => {
+        const g = svgEl('g', { class: 'node-group', 'data-id': n.id });
+        const col = TYPE_COLOR[n.type] || '#38bdf8';
+        g.appendChild(svgEl('rect', { class: 'node-card', x: n.x, y: n.y, width: n.w, height: n.h, stroke: col }));
+        g.appendChild(svgEl('rect', { x: n.x, y: n.y, width: n.w, height: 5, rx: 3, fill: col }));
+
+        const tt = svgEl('text', { class: 'node-title', x: n.x + 12, y: n.y + 26 });
+        tt.textContent = n.title;
+        g.appendChild(tt);
+
+        const tc = svgEl('text', { class: 'node-tech', x: n.x + 12, y: n.y + 42 });
+        tc.textContent = n.tech;
+        g.appendChild(tc);
+
+        n.sub.split('\n').forEach((line, i) => {
+          const ts = svgEl('text', { class: 'node-sub', x: n.x + 12, y: n.y + 59 + i * 14 });
+          ts.textContent = line;
+          g.appendChild(ts);
+        });
+
+        g.addEventListener('click', (ev) => { ev.stopPropagation(); selectNode(n.id); });
+        gNodes.appendChild(g);
+      });
+
+      fitView(model);
+      if (selectedId && nodeMap[selectedId]) selectNode(selectedId);
+    }
+
+    function fitView(model) {
+      const wrap = document.getElementById('canvasWrap').getBoundingClientRect();
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      model.nodes.forEach(n => { minX = Math.min(minX, n.x); minY = Math.min(minY, n.y); maxX = Math.max(maxX, n.x + n.w); maxY = Math.max(maxY, n.y + n.h); });
+      model.boundaries.forEach(b => { minX = Math.min(minX, b.x); minY = Math.min(minY, b.y); maxX = Math.max(maxX, b.x + b.w); maxY = Math.max(maxY, b.y + b.h); });
+      const pad = 50;
+      const cw = maxX - minX + pad * 2, ch = maxY - minY + pad * 2;
+      const k = Math.min(1.15, Math.min(wrap.width / cw, wrap.height / ch));
+      view = { x: (wrap.width - cw * k) / 2 - (minX - pad) * k, y: (wrap.height - ch * k) / 2 - (minY - pad) * k, k };
+      applyTransform();
+    }
+
+    function selectNode(id) {
+      selectedId = id;
+      const model = getModel();
+      const n = model.nodes.find(x => x.id === id);
+      if (!n) return;
+      const connectedEdges = model.edges.map((e, i) => ({ ...e, i })).filter(e => e.from === id || e.to === id);
+      const relatedNodes = new Set([id]);
+      connectedEdges.forEach(e => { relatedNodes.add(e.from); relatedNodes.add(e.to); });
+
+      gNodes.querySelectorAll('.node-group').forEach(el => {
+        el.classList.toggle('selected', el.dataset.id === id);
+        el.classList.toggle('dim', !relatedNodes.has(el.dataset.id));
+      });
+      gEdges.querySelectorAll('.edge-line').forEach((el, i) => {
+        const hit = connectedEdges.some(e => e.i === i);
+        el.classList.toggle('highlight', hit);
+        el.classList.toggle('dim', !hit);
+      });
+      gEdges.querySelectorAll('.edge-label-group').forEach(el => {
+        const hit = connectedEdges.some(e => e.i === Number(el.dataset.idx));
+        el.classList.toggle('dim', !hit);
+      });
+
+      const nodeTitle = (nid) => (model.nodes.find(x => x.id === nid) || {}).title || nid;
+      inspector.innerHTML = `
+        <div>
+          <span class="badge" style="background:${TYPE_COLOR[n.type]}">${n.type}</span>
+          <h2>${n.title}</h2>
+          <div class="pill" style="display:inline-block;margin-top:6px;">${n.tech}</div>
+        </div>
+        <p class="desc">${n.desc}</p>
+        <div class="section">
+          <h3>Connected Flows (${connectedEdges.length})</h3>
+          ${connectedEdges.map(e => `
+            <div class="edge-item">
+              <strong>${e.from === id ? '→ ' + nodeTitle(e.to) : '← ' + nodeTitle(e.from)}</strong>
+              <div class="meta">${e.label} · ${e.kind.toUpperCase()}</div>
+            </div>
+          `).join('') || '<div class="meta">None</div>'}
+        </div>
+        <div class="section">
+          <h3>Source Files</h3>
+          <div class="pill-list">${(n.files || []).map(f => `<span class="pill">${f}</span>`).join('')}</div>
+        </div>
+      `;
+    }
+
+    function clearSelection() {
+      selectedId = null;
+      gNodes.querySelectorAll('.node-group').forEach(el => el.classList.remove('selected', 'dim', 'active-flow'));
+      gEdges.querySelectorAll('.edge-line').forEach(el => el.classList.remove('highlight', 'dim'));
+      gEdges.querySelectorAll('.edge-label-group').forEach(el => el.classList.remove('dim'));
+    }
+
+    // Animated flows
+    function stopFlow() {
+      clearInterval(flowTimer); flowTimer = null; activeFlow = null;
+      gPackets.innerHTML = '';
+      document.getElementById('flowBanner').classList.remove('show');
+      document.getElementById('flowSelect').value = '';
+      clearSelection();
+    }
+
+    function renderFlowStep() {
+      if (!activeFlow) return;
+      const model = getModel();
+      const s = activeFlow.steps[flowStep];
+      document.getElementById('flowStepTag').textContent = `Step ${flowStep + 1} / ${activeFlow.steps.length}`;
+      document.getElementById('flowText').textContent = s.title;
+      document.getElementById('flowDetail').textContent = s.detail;
+
+      gNodes.querySelectorAll('.node-group').forEach(el => {
+        const hit = el.dataset.id === s.from || el.dataset.id === s.to;
+        el.classList.toggle('active-flow', hit);
+        el.classList.toggle('dim', !hit);
+      });
+      const idx = model.edges.findIndex(e => (e.from === s.from && e.to === s.to) || (e.from === s.to && e.to === s.from));
+      gEdges.querySelectorAll('.edge-line').forEach((el, i) => {
+        el.classList.toggle('highlight', i === idx);
+        el.classList.toggle('dim', i !== idx);
+      });
+      gEdges.querySelectorAll('.edge-label-group').forEach(el => el.classList.toggle('dim', Number(el.dataset.idx) !== idx));
+
+      gPackets.innerHTML = '';
+      if (idx >= 0) {
+        const pEl = document.getElementById(`edge-${idx}`);
+        const c = svgEl('circle', { class: 'packet', r: 6 });
+        const motion = svgEl('animateMotion', { dur: '1.4s', repeatCount: 'indefinite', path: pEl.getAttribute('d') });
+        c.appendChild(motion);
+        gPackets.appendChild(c);
+      }
+    }
+
+    function startFlow(name) {
+      if (!name) return stopFlow();
+      const f = FLOWS[name];
+      if (!f) return;
+      if (currentLevel !== f.level) {
+        currentLevel = f.level;
+        document.querySelectorAll('.level-btn').forEach(b => b.classList.toggle('active', b.dataset.level === currentLevel));
+        document.getElementById('deployToggle').style.display = currentLevel === 'containers' ? '' : 'none';
+        render();
+      }
+      activeFlow = f; flowStep = 0; flowPlaying = true;
+      document.getElementById('flowBanner').classList.add('show');
+      document.getElementById('flowPlayBtn').textContent = 'Pause';
+      renderFlowStep();
+      clearInterval(flowTimer);
+      flowTimer = setInterval(() => {
+        if (!flowPlaying) return;
+        flowStep = (flowStep + 1) % activeFlow.steps.length;
+        renderFlowStep();
+      }, 2400);
+    }
+
+    // Wire UI
+    document.querySelectorAll('.level-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        stopFlow();
+        currentLevel = btn.dataset.level;
+        document.querySelectorAll('.level-btn').forEach(b => b.classList.toggle('active', b === btn));
+        document.getElementById('deployToggle').style.display = currentLevel === 'containers' ? '' : 'none';
+        selectedId = null;
+        render();
+      });
+    });
+    document.getElementById('deployToggle').addEventListener('click', (e) => {
+      freeTierMode = !freeTierMode;
+      e.target.textContent = freeTierMode ? 'Mode: Free-Tier Single' : 'Mode: Production Split';
+      e.target.classList.toggle('active', freeTierMode);
+      render();
+    });
+    document.getElementById('flowSelect').addEventListener('change', (e) => startFlow(e.target.value));
+    document.getElementById('flowPlayBtn').addEventListener('click', (e) => {
+      flowPlaying = !flowPlaying;
+      e.target.textContent = flowPlaying ? 'Pause' : 'Play';
+    });
+    document.getElementById('flowNextBtn').addEventListener('click', () => {
+      if (!activeFlow) return;
+      flowStep = (flowStep + 1) % activeFlow.steps.length;
+      renderFlowStep();
+    });
+    document.getElementById('flowStopBtn').addEventListener('click', stopFlow);
+    document.getElementById('zoomIn').addEventListener('click', () => { view.k = Math.min(2.4, view.k * 1.18); applyTransform(); });
+    document.getElementById('zoomOut').addEventListener('click', () => { view.k = Math.max(0.4, view.k / 1.18); applyTransform(); });
+    document.getElementById('resetView').addEventListener('click', () => { clearSelection(); fitView(getModel()); });
+
+    const wrap = document.getElementById('canvasWrap');
+    wrap.addEventListener('mousedown', (e) => {
+      if (e.target.closest('.node-group') || e.target.closest('.flow-banner')) return;
+      dragging = true; dragStart = { x: e.clientX, y: e.clientY }; viewStart = { x: view.x, y: view.y };
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      view.x = viewStart.x + (e.clientX - dragStart.x);
+      view.y = viewStart.y + (e.clientY - dragStart.y);
+      applyTransform();
+    });
+    window.addEventListener('mouseup', () => { dragging = false; });
+    wrap.addEventListener('click', (e) => { if (e.target === svg) clearSelection(); });
+    wrap.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.1 : 0.91;
+      const rect = wrap.getBoundingClientRect();
+      const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+      const nk = Math.max(0.35, Math.min(2.5, view.k * factor));
+      view.x = mx - (mx - view.x) * (nk / view.k);
+      view.y = my - (my - view.y) * (nk / view.k);
+      view.k = nk;
+      applyTransform();
+    }, { passive: false });
+
+    render();
+  </script>
+</body>
+</html>

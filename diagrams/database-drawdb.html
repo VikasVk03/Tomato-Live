@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tomato Live — DrawDB-Style Schema Explorer (17 Tables)</title>
+  <style>
+    :root {
+      --bg: #0f141e;
+      --grid: #1c2434;
+      --panel: #141b28;
+      --panel-2: #1b2436;
+      --border: #2b3850;
+      --text: #e6edf7;
+      --muted: #8fa0bc;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      height: 52px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      gap: 10px;
+      z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 14px; }
+    .brand .pill-count {
+      font-size: 10.5px; background: rgba(56,189,248,0.16); color: var(--accent);
+      padding: 2px 8px; border-radius: 99px; font-weight: 600;
+    }
+    .controls { display: flex; align-items: center; gap: 8px; }
+    .btn {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+      padding: 6px 10px; border-radius: 6px; font-size: 12px; cursor: pointer;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .btn.primary { background: var(--accent); color: #06101c; border-color: var(--accent); font-weight: 600; }
+    .workspace { flex: 1; display: flex; overflow: hidden; }
+
+    /* Left sidebar */
+    aside#left {
+      width: 245px;
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .search-box { padding: 10px; border-bottom: 1px solid var(--border); }
+    .search-box input {
+      width: 100%; background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 6px;
+      padding: 7px 9px; font-size: 12px; outline: none;
+    }
+    .search-box input:focus { border-color: var(--accent); }
+    .domain-filters {
+      display: flex; flex-wrap: wrap; gap: 5px;
+      padding: 8px 10px; border-bottom: 1px solid var(--border);
+    }
+    .chip {
+      font-size: 10.5px; padding: 3px 7px; border-radius: 99px;
+      background: var(--panel-2); border: 1px solid var(--border);
+      color: var(--muted); cursor: pointer;
+    }
+    .chip.active { color: #fff; border-color: var(--accent); background: rgba(56,189,248,0.18); }
+    .table-list { flex: 1; overflow-y: auto; padding: 6px; }
+    .table-item {
+      display: flex; align-items: center; gap: 8px;
+      padding: 6px 8px; border-radius: 6px; font-size: 12px;
+      cursor: pointer; font-family: ui-monospace, Menlo, monospace;
+    }
+    .table-item:hover { background: var(--panel-2); }
+    .table-item.active { background: rgba(56,189,248,0.16); color: var(--accent); }
+    .table-item .dot { width: 8px; height: 8px; border-radius: 2px; flex-shrink: 0; }
+
+    /* Canvas */
+    .canvas-wrap {
+      flex: 1; position: relative; overflow: hidden;
+      background-color: var(--bg);
+      background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+      background-size: 26px 26px;
+      cursor: grab;
+    }
+    .canvas-wrap:active { cursor: grabbing; }
+    #board {
+      position: absolute; top: 0; left: 0;
+      transform-origin: 0 0;
+      width: 2200px; height: 1450px;
+    }
+    svg#rels {
+      position: absolute; top: 0; left: 0;
+      width: 2200px; height: 1450px;
+      pointer-events: none;
+    }
+    .rel-path { fill: none; stroke: #4b5d7a; stroke-width: 1.7; transition: opacity 0.2s, stroke 0.2s; }
+    .rel-path.highlight { stroke: #38bdf8; stroke-width: 2.6; }
+    .rel-path.dim { opacity: 0.1; }
+
+    .tcard {
+      position: absolute;
+      width: 255px;
+      background: #161e2e;
+      border: 1.5px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      box-shadow: 0 10px 24px rgba(0,0,0,0.45);
+      cursor: pointer;
+      transition: opacity 0.18s, border-color 0.18s;
+      font-size: 11px;
+    }
+    .tcard.dim { opacity: 0.22; }
+    .tcard.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(56,189,248,0.35), 0 14px 28px rgba(0,0,0,0.55); }
+    .tcard-head {
+      padding: 7px 10px;
+      font-weight: 700;
+      font-family: ui-monospace, Menlo, monospace;
+      font-size: 11.5px;
+      color: #fff;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .tcard-body { padding: 4px 0; }
+    .col-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 2.5px 10px; gap: 6px;
+      font-family: ui-monospace, Menlo, monospace;
+    }
+    .col-row:hover { background: rgba(255,255,255,0.04); }
+    .col-name { display: flex; align-items: center; gap: 5px; color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .col-type { color: #7e92b5; font-size: 10px; white-space: nowrap; }
+    .tag {
+      font-size: 8.5px; padding: 1px 4px; border-radius: 3px; font-weight: 700;
+    }
+    .tag.pk { background: #b45309; color: #fef3c7; }
+    .tag.fk { background: #1d4ed8; color: #dbeafe; }
+    .tag.uq { background: #6d28d9; color: #ede9fe; }
+
+    /* Right inspector */
+    aside#right {
+      width: 310px;
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      padding: 14px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    aside#right h2 { font-family: ui-monospace, Menlo, monospace; font-size: 15px; }
+    .section { border-top: 1px solid var(--border); padding-top: 10px; }
+    .section h3 { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 6px; }
+    .idx-card {
+      background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 6px; padding: 7px 9px; margin-bottom: 6px;
+      font-size: 11px; line-height: 1.4;
+      font-family: ui-monospace, Menlo, monospace;
+    }
+    .idx-card .note { font-family: Inter, sans-serif; color: var(--muted); font-size: 10.5px; margin-top: 2px; }
+
+    /* Modal */
+    .modal-bg {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.68);
+      display: none; align-items: center; justify-content: center; z-index: 50;
+    }
+    .modal-bg.open { display: flex; }
+    .modal {
+      width: min(760px, 92vw); max-height: 82vh;
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 10px; display: flex; flex-direction: column; overflow: hidden;
+    }
+    .modal-head {
+      padding: 12px 16px; border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .modal pre {
+      flex: 1; overflow: auto; padding: 14px;
+      font-size: 11.5px; line-height: 1.45;
+      color: #cbd5e1; background: #0b0f17;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>Tomato Live — DrawDB-Style Schema Explorer</span>
+      <span class="pill-count">17 Domain Tables (+ schema_migrations = 18)</span>
+    </div>
+    <div class="controls">
+      <button class="btn" id="openDbml">View / Copy DBML</button>
+      <button class="btn" id="zoomOut">−</button>
+      <button class="btn" id="zoomIn">+</button>
+      <button class="btn primary" id="resetView">Fit Schema</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <aside id="left">
+      <div class="search-box">
+        <input type="text" id="search" placeholder="Filter tables or columns..." />
+      </div>
+      <div class="domain-filters" id="domainFilters"></div>
+      <div class="table-list" id="tableList"></div>
+    </aside>
+
+    <div class="canvas-wrap" id="canvasWrap">
+      <div id="board">
+        <svg id="rels"></svg>
+      </div>
+    </div>
+
+    <aside id="right">
+      <div style="color:var(--muted);font-size:12.5px;line-height:1.55;padding:8px;border:1px dashed var(--border);border-radius:8px;">
+        <strong>Interactive PostgreSQL ERD</strong><br /><br />
+        Click any table card to highlight its foreign-key relationships and inspect its <b>indexes</b>, <b>partial unique constraints</b>, and <b>CHECK rules</b>.<br /><br />
+        Need real <b>drawDB</b>? Click <b>View / Copy DBML</b> and import <code>diagrams/tomato-live-schema.dbml</code> into <b>drawdb.app/editor</b>.
+      </div>
+    </aside>
+  </div>
+
+  <div class="modal-bg" id="dbmlModal">
+    <div class="modal">
+      <div class="modal-head">
+        <strong>DBML Export (Import directly into drawDB or dbdiagram.io)</strong>
+        <div style="display:flex;gap:8px;">
+          <button class="btn primary" id="copyDbml">Copy DBML</button>
+          <button class="btn" id="closeDbml">Close</button>
+        </div>
+      </div>
+      <pre id="dbmlText"></pre>
+    </div>
+  </div>
+
+  <script>
+    const DOMAINS = {
+      identity: { label: 'Identity', color: '#0284c7' },
+      catalog: { label: 'Catalog', color: '#0d9488' },
+      orders: { label: 'Orders', color: '#7c3aed' },
+      payments: { label: 'Payments', color: '#d97706' },
+      dispatch: { label: 'Dispatch', color: '#dc2626' },
+      reliability: { label: 'Reliability', color: '#475569' }
+    };
+
+    const TABLES = [
+      { id: 'users', domain: 'identity', x: 40, y: 40, cols: [
+        ['id','uuid','PK'], ['email','varchar(255)','UQ'], ['phone','varchar(20)','UQ'],
+        ['password_hash','text',''], ['role','varchar(20)',''], ['status','varchar(20)',''],
+        ['created_at','timestamptz',''], ['updated_at','timestamptz','']
+      ], constraints: ["role IN ('customer','restaurant','rider','admin')", "status IN ('ACTIVE','SUSPENDED','DISABLED')", "email IS NOT NULL OR phone IS NOT NULL"] },
+
+      { id: 'customers', domain: 'identity', x: 350, y: 40, cols: [
+        ['id','uuid','PK'], ['user_id','uuid','FK UQ'], ['created_at','timestamptz','']
+      ], constraints: ['UNIQUE(user_id) — 1:1 with users'] },
+
+      { id: 'riders', domain: 'identity', x: 350, y: 185, cols: [
+        ['id','uuid','PK'], ['user_id','uuid','FK UQ'], ['capacity','integer',''],
+        ['is_active','boolean',''], ['is_online','boolean',''], ['last_seen_at','timestamptz',''],
+        ['created_at','timestamptz',''], ['updated_at','timestamptz','']
+      ], constraints: ['UNIQUE(user_id) — 1:1 with users', 'CHECK (capacity > 0)'] },
+
+      { id: 'restaurant_memberships', domain: 'identity', x: 40, y: 310, cols: [
+        ['restaurant_id','uuid','PK FK'], ['user_id','uuid','PK FK'], ['member_role','varchar(30)',''],
+        ['created_at','timestamptz','']
+      ], constraints: ["member_role IN ('OWNER','MANAGER','STAFF')", 'Composite PK (restaurant_id, user_id)'] },
+
+      { id: 'restaurants', domain: 'catalog', x: 40, y: 495, cols: [
+        ['id','uuid','PK'], ['name','varchar(150)',''], ['is_active','boolean',''],
+        ['latitude','double',''], ['longitude','double',''],
+        ['image_url','text',''], ['cuisine','varchar(120)',''], ['created_at','timestamptz','']
+      ], constraints: ['latitude BETWEEN -90 AND 90', 'longitude BETWEEN -180 AND 180', 'image_url & cuisine added in 003_images.sql'] },
+
+      { id: 'menu_items', domain: 'catalog', x: 40, y: 745, cols: [
+        ['id','uuid','PK'], ['restaurant_id','uuid','FK'], ['name','varchar(200)',''],
+        ['description','text',''], ['category','varchar(100)',''], ['price_minor','bigint',''],
+        ['currency','char(3)',''], ['is_veg','boolean',''], ['is_available','boolean',''],
+        ['image_url','text','']
+      ], indexes: ['idx_menu_items_restaurant_available (restaurant_id, is_available, category)'], constraints: ['CHECK (price_minor >= 0)', 'Added in 002_menu_items.sql + 003_images.sql'] },
+
+      { id: 'orders', domain: 'orders', x: 700, y: 120, cols: [
+        ['id','uuid','PK'], ['customer_id','uuid','FK'], ['restaurant_id','uuid','FK'],
+        ['status','varchar(30)',''], ['total_amount_minor','bigint',''], ['currency','char(3)',''],
+        ['delivery_latitude','double',''], ['delivery_longitude','double',''],
+        ['delivery_address_snapshot','jsonb',''], ['version','integer',''],
+        ['created_at','timestamptz',''], ['updated_at','timestamptz','']
+      ], indexes: ['idx_orders_customer_cursor (customer_id, created_at DESC, id DESC) INCLUDE (status, total_amount_minor)', 'idx_orders_restaurant_status_created (restaurant_id, status, created_at)'], constraints: ["status IN ('PLACED','ACCEPTED','READY','PICKED_UP','DELIVERED','CANCELLED')", 'total_amount_minor >= 0, version > 0'] },
+
+      { id: 'order_items', domain: 'orders', x: 700, y: 465, cols: [
+        ['id','uuid','PK'], ['order_id','uuid','FK'], ['product_ref','uuid',''],
+        ['product_name','varchar(200)',''], ['quantity','integer',''],
+        ['unit_price_minor','bigint',''], ['line_total_minor','bigint',''], ['created_at','timestamptz','']
+      ], indexes: ['idx_order_items_order_id (order_id)'], constraints: ['CHECK (line_total_minor = quantity * unit_price_minor)', 'product_ref optional for eval inline items'] },
+
+      { id: 'order_status_history', domain: 'orders', x: 350, y: 495, cols: [
+        ['id','uuid','PK'], ['order_id','uuid','FK'], ['from_status','varchar(30)',''],
+        ['to_status','varchar(30)',''], ['changed_by','uuid','FK'], ['reason','text',''],
+        ['created_at','timestamptz','']
+      ], indexes: ['idx_order_status_history_order_time (order_id, created_at)'] },
+
+      { id: 'payments', domain: 'payments', x: 700, y: 720, cols: [
+        ['id','uuid','PK'], ['order_id','uuid','FK'], ['provider','varchar(50)',''],
+        ['provider_reference','varchar(255)',''], ['status','varchar(30)',''],
+        ['amount_minor','bigint',''], ['currency','char(3)',''],
+        ['created_at','timestamptz',''], ['updated_at','timestamptz','']
+      ], indexes: ['idx_payments_order_created (order_id, created_at DESC)'], constraints: ["status IN ('PENDING','SUCCEEDED','FAILED','EXPIRED','REFUND_PENDING','REFUNDED')"] },
+
+      { id: 'payment_webhook_events', domain: 'payments', x: 1050, y: 720, cols: [
+        ['id','uuid','PK'], ['payment_id','uuid','FK'], ['provider','varchar(50)','UQ'],
+        ['provider_event_id','varchar(255)','UQ'], ['event_type','varchar(100)',''],
+        ['payload','jsonb',''], ['processing_status','varchar(20)',''],
+        ['received_at','timestamptz',''], ['processed_at','timestamptz','']
+      ], constraints: ['UNIQUE (provider, provider_event_id) — idempotent webhook dedup'] },
+
+      { id: 'rider_offers', domain: 'dispatch', x: 1050, y: 40, cols: [
+        ['id','uuid','PK'], ['order_id','uuid','FK'], ['rider_id','uuid','FK'],
+        ['status','varchar(20)',''], ['expires_at','timestamptz',''],
+        ['created_at','timestamptz',''], ['responded_at','timestamptz','']
+      ], indexes: ["uq_one_pending_offer_per_order (order_id) WHERE status='PENDING'", "idx_rider_offers_rider_pending (rider_id, expires_at) WHERE status='PENDING'", "idx_rider_offers_pending_expiry (expires_at) WHERE status='PENDING'"], constraints: ['CHECK (expires_at > created_at)'] },
+
+      { id: 'rider_capacity_reservations', domain: 'dispatch', x: 1050, y: 310, cols: [
+        ['id','uuid','PK'], ['rider_id','uuid','FK'], ['order_id','uuid','FK'],
+        ['offer_id','uuid','FK UQ'], ['status','varchar(20)',''],
+        ['created_at','timestamptz',''], ['released_at','timestamptz','']
+      ], indexes: ["idx_capacity_res_rider_active (rider_id) WHERE status IN ('HELD','CONSUMED')"], constraints: ['UNIQUE(offer_id) — 1:1 with rider_offers'] },
+
+      { id: 'delivery_assignments', domain: 'dispatch', x: 1400, y: 185, cols: [
+        ['id','uuid','PK'], ['order_id','uuid','FK'], ['rider_id','uuid','FK'],
+        ['reservation_id','uuid','FK UQ'], ['status','varchar(20)',''],
+        ['pickup_latitude','double',''], ['pickup_longitude','double',''],
+        ['dropoff_latitude','double',''], ['dropoff_longitude','double',''],
+        ['assigned_at','timestamptz',''], ['picked_up_at','timestamptz',''], ['completed_at','timestamptz','']
+      ], indexes: ["uq_one_active_assignment_per_order (order_id) WHERE status='ACTIVE' (INV-01)"], constraints: ['UNIQUE(reservation_id) — 1:1 with reservation'] },
+
+      { id: 'idempotency_records', domain: 'reliability', x: 1400, y: 530, cols: [
+        ['id','uuid','PK'], ['scope','varchar(120)','UQ'], ['idempotency_key','varchar(255)','UQ'],
+        ['request_hash','text',''], ['response_status','integer',''], ['response_body','jsonb',''],
+        ['resource_id','uuid',''], ['status','varchar(20)',''],
+        ['created_at','timestamptz',''], ['expires_at','timestamptz','']
+      ], indexes: ['idx_idempotency_expires_at (expires_at)'], constraints: ['UNIQUE (scope, idempotency_key)'] },
+
+      { id: 'outbox_events', domain: 'reliability', x: 1400, y: 805, cols: [
+        ['id','uuid','PK'], ['event_type','varchar(150)',''], ['aggregate_type','varchar(100)',''],
+        ['aggregate_id','uuid',''], ['payload','jsonb',''], ['occurred_at','timestamptz',''],
+        ['published_at','timestamptz',''], ['attempts','integer',''],
+        ['next_attempt_at','timestamptz',''], ['last_error','text','']
+      ], indexes: ['idx_outbox_unpublished (next_attempt_at, occurred_at) WHERE published_at IS NULL'] },
+
+      { id: 'inbox_events', domain: 'reliability', x: 1050, y: 970, cols: [
+        ['consumer_name','varchar(100)','PK'], ['message_id','uuid','PK'], ['processed_at','timestamptz','']
+      ], constraints: ['Composite PK (consumer_name, message_id)'] }
+    ];
+
+    const RELS = [
+      ['users','customers'], ['users','riders'], ['users','restaurant_memberships'],
+      ['restaurants','restaurant_memberships'], ['restaurants','menu_items'],
+      ['customers','orders'], ['restaurants','orders'],
+      ['orders','order_items'], ['orders','order_status_history'], ['users','order_status_history'],
+      ['orders','payments'], ['payments','payment_webhook_events'],
+      ['orders','rider_offers'], ['riders','rider_offers'],
+      ['riders','rider_capacity_reservations'], ['orders','rider_capacity_reservations'], ['rider_offers','rider_capacity_reservations'],
+      ['orders','delivery_assignments'], ['riders','delivery_assignments'], ['rider_capacity_reservations','delivery_assignments']
+    ];
+
+    const board = document.getElementById('board');
+    const relSvg = document.getElementById('rels');
+    const tableList = document.getElementById('tableList');
+    const domainFilters = document.getElementById('domainFilters');
+    const right = document.getElementById('right');
+    const wrap = document.getElementById('canvasWrap');
+
+    let view = { x: 20, y: 20, k: 0.72 };
+    let selectedId = null, activeDomain = 'all';
+    let dragging = false, dragStart = { x: 0, y: 0 }, viewStart = { x: 0, y: 0 };
+
+    function applyTransform() {
+      board.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`;
+    }
+
+    function renderFilters() {
+      domainFilters.innerHTML = `<span class="chip ${activeDomain==='all'?'active':''}" data-d="all">All (17)</span>` +
+        Object.entries(DOMAINS).map(([k, v]) => `<span class="chip ${activeDomain===k?'active':''}" data-d="${k}">${v.label}</span>`).join('');
+      domainFilters.querySelectorAll('.chip').forEach(c => {
+        c.addEventListener('click', () => { activeDomain = c.dataset.d; renderFilters(); renderSidebar(); applyFilter(); });
+      });
+    }
+
+    function renderSidebar() {
+      const q = document.getElementById('search').value.trim().toLowerCase();
+      tableList.innerHTML = TABLES
+        .filter(t => (activeDomain === 'all' || t.domain === activeDomain))
+        .filter(t => !q || t.id.includes(q) || t.cols.some(c => c[0].includes(q)))
+        .map(t => `<div class="table-item ${selectedId===t.id?'active':''}" data-id="${t.id}"><span class="dot" style="background:${DOMAINS[t.domain].color}"></span><span>${t.id}</span></div>`)
+        .join('');
+      tableList.querySelectorAll('.table-item').forEach(el => {
+        el.addEventListener('click', () => { selectTable(el.dataset.id); focusTable(el.dataset.id); });
+      });
+    }
+
+    function applyFilter() {
+      const q = document.getElementById('search').value.trim().toLowerCase();
+      TABLES.forEach(t => {
+        const card = document.getElementById(`tbl-${t.id}`);
+        if (!card) return;
+        const ok = (activeDomain === 'all' || t.domain === activeDomain) && (!q || t.id.includes(q) || t.cols.some(c => c[0].includes(q)));
+        card.classList.toggle('dim', !ok);
+      });
+    }
+
+    function buildCards() {
+      TABLES.forEach(t => {
+        const card = document.createElement('div');
+        card.className = 'tcard';
+        card.id = `tbl-${t.id}`;
+        card.style.left = `${t.x}px`;
+        card.style.top = `${t.y}px`;
+        card.innerHTML = `
+          <div class="tcard-head" style="background:${DOMAINS[t.domain].color}">
+            <span>${t.id}</span>
+            <span style="font-weight:400;font-size:9.5px;opacity:0.85">${t.cols.length} cols</span>
+          </div>
+          <div class="tcard-body">
+            ${t.cols.map(([name, type, flags]) => {
+              const tags = flags.split(' ').filter(Boolean).map(f => `<span class="tag ${f.toLowerCase()}">${f}</span>`).join('');
+              return `<div class="col-row"><span class="col-name">${tags}${name}</span><span class="col-type">${type}</span></div>`;
+            }).join('')}
+          </div>
+        `;
+        card.addEventListener('click', (e) => { e.stopPropagation(); selectTable(t.id); });
+        board.appendChild(card);
+      });
+    }
+
+    function drawRels() {
+      relSvg.innerHTML = '';
+      RELS.forEach(([a, b], i) => {
+        const ea = document.getElementById(`tbl-${a}`), eb = document.getElementById(`tbl-${b}`);
+        const ax = ea.offsetLeft, ay = ea.offsetTop, aw = ea.offsetWidth, ah = ea.offsetHeight;
+        const bx = eb.offsetLeft, by = eb.offsetTop, bw = eb.offsetWidth, bh = eb.offsetHeight;
+        const leftToRight = ax + aw/2 <= bx + bw/2;
+        const x1 = leftToRight ? ax + aw : ax;
+        const y1 = ay + 36;
+        const x2 = leftToRight ? bx : bx + bw;
+        const y2 = by + 36;
+        const dx = Math.max(45, Math.abs(x2 - x1) * 0.45);
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute('class', 'rel-path');
+        path.setAttribute('data-a', a);
+        path.setAttribute('data-b', b);
+        path.setAttribute('d', `M ${x1} ${y1} C ${leftToRight ? x1+dx : x1-dx} ${y1}, ${leftToRight ? x2-dx : x2+dx} ${y2}, ${x2} ${y2}`);
+        relSvg.appendChild(path);
+      });
+    }
+
+    function selectTable(id) {
+      selectedId = id;
+      const t = TABLES.find(x => x.id === id);
+      if (!t) return;
+      const relSet = new Set([id]);
+      relSvg.querySelectorAll('.rel-path').forEach(p => {
+        const hit = p.dataset.a === id || p.dataset.b === id;
+        p.classList.toggle('highlight', hit);
+        p.classList.toggle('dim', !hit);
+        if (hit) { relSet.add(p.dataset.a); relSet.add(p.dataset.b); }
+      });
+      TABLES.forEach(x => {
+        const card = document.getElementById(`tbl-${x.id}`);
+        card.classList.toggle('selected', x.id === id);
+        card.classList.toggle('dim', !relSet.has(x.id));
+      });
+      renderSidebar();
+
+      right.innerHTML = `
+        <div>
+          <span class="chip" style="background:${DOMAINS[t.domain].color};color:#fff;border:none">${DOMAINS[t.domain].label}</span>
+          <h2 style="margin-top:6px">${t.id}</h2>
+        </div>
+        <div class="section">
+          <h3>Columns (${t.cols.length})</h3>
+          ${t.cols.map(([n, ty, f]) => `<div class="idx-card"><strong>${n}</strong> <span style="color:var(--muted)">${ty}</span> ${f ? `<span class="tag fk">${f}</span>` : ''}</div>`).join('')}
+        </div>
+        ${(t.indexes && t.indexes.length) ? `<div class="section"><h3>Indexes &amp; Partial Unique</h3>${t.indexes.map(ix => `<div class="idx-card">${ix}</div>`).join('')}</div>` : ''}
+        ${(t.constraints && t.constraints.length) ? `<div class="section"><h3>CHECK &amp; Notes</h3>${t.constraints.map(c => `<div class="idx-card"><div class="note" style="color:#cbd5e1;margin:0">${c}</div></div>`).join('')}</div>` : ''}
+      `;
+    }
+
+    function clearSelection() {
+      selectedId = null;
+      relSvg.querySelectorAll('.rel-path').forEach(p => p.classList.remove('highlight', 'dim'));
+      TABLES.forEach(x => document.getElementById(`tbl-${x.id}`).classList.remove('selected', 'dim'));
+      renderSidebar();
+      applyFilter();
+    }
+
+    function focusTable(id) {
+      const el = document.getElementById(`tbl-${id}`);
+      const r = wrap.getBoundingClientRect();
+      view.x = r.width / 2 - (el.offsetLeft + el.offsetWidth / 2) * view.k;
+      view.y = r.height / 2 - (el.offsetTop + el.offsetHeight / 2) * view.k;
+      applyTransform();
+    }
+
+    function fitView() {
+      const r = wrap.getBoundingClientRect();
+      const k = Math.min(0.88, Math.min(r.width / 1720, r.height / 1140));
+      view = { x: Math.max(12, (r.width - 1700 * k) / 2), y: Math.max(12, (r.height - 1100 * k) / 2), k };
+      applyTransform();
+    }
+
+    function generateDbml() {
+      const lines = ['// Tomato Live PostgreSQL Schema (import into drawdb.app/editor)', 'Project tomato_live { database_type: \'PostgreSQL\' }', ''];
+      TABLES.forEach(t => {
+        lines.push(`Table ${t.id} {`);
+        t.cols.forEach(([n, ty, f]) => {
+          const opts = [];
+          if (f.includes('PK')) opts.push('pk');
+          if (f.includes('UQ')) opts.push('unique');
+          lines.push(`  ${n} ${ty}${opts.length ? ` [${opts.join(', ')}]` : ''}`);
+        });
+        lines.push('}', '');
+      });
+      RELS.forEach(([a, b]) => lines.push(`// Ref: ${a} -> ${b}`));
+      return lines.join('\n');
+    }
+
+    document.getElementById('search').addEventListener('input', () => { renderSidebar(); applyFilter(); });
+    document.getElementById('zoomIn').addEventListener('click', () => { view.k = Math.min(1.8, view.k * 1.15); applyTransform(); });
+    document.getElementById('zoomOut').addEventListener('click', () => { view.k = Math.max(0.35, view.k / 1.15); applyTransform(); });
+    document.getElementById('resetView').addEventListener('click', () => { clearSelection(); fitView(); });
+    document.getElementById('openDbml').addEventListener('click', () => {
+      document.getElementById('dbmlText').textContent = generateDbml();
+      document.getElementById('dbmlModal').classList.add('open');
+    });
+    document.getElementById('closeDbml').addEventListener('click', () => document.getElementById('dbmlModal').classList.remove('open'));
+    document.getElementById('copyDbml').addEventListener('click', (e) => {
+      navigator.clipboard.writeText(document.getElementById('dbmlText').textContent);
+      e.target.textContent = 'Copied!';
+      setTimeout(() => e.target.textContent = 'Copy DBML', 1400);
+    });
+
+    wrap.addEventListener('mousedown', (e) => {
+      if (e.target.closest('.tcard')) return;
+      dragging = true; dragStart = { x: e.clientX, y: e.clientY }; viewStart = { x: view.x, y: view.y };
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      view.x = viewStart.x + (e.clientX - dragStart.x);
+      view.y = viewStart.y + (e.clientY - dragStart.y);
+      applyTransform();
+    });
+    window.addEventListener('mouseup', () => { dragging = false; });
+    wrap.addEventListener('click', (e) => { if (e.target === wrap || e.target === board) clearSelection(); });
+    wrap.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.09 : 0.92;
+      const r = wrap.getBoundingClientRect();
+      const mx = e.clientX - r.left, my = e.clientY - r.top;
+      const nk = Math.max(0.32, Math.min(1.85, view.k * factor));
+      view.x = mx - (mx - view.x) * (nk / view.k);
+      view.y = my - (my - view.y) * (nk / view.k);
+      view.k = nk;
+      applyTransform();
+    }, { passive: false });
+
+    renderFilters();
+    renderSidebar();
+    buildCards();
+    requestAnimationFrame(() => { drawRels(); fitView(); });
+  </script>
+</body>
+</html>

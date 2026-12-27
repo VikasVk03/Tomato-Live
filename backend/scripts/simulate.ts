@@ -7,13 +7,14 @@ import { createHmac, randomUUID } from 'node:crypto';
  * Usage:
  *   API_URL=http://localhost:3000 PAYMENT_WEBHOOK_SECRET=whsec_aiopen_r2_test npm run simulate
  */
-const API_URL = process.env.API_URL ?? 'http://localhost:3000';
+const API_URL = (process.env.API_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
 const WEBHOOK_SECRET = process.env.PAYMENT_WEBHOOK_SECRET ?? 'whsec_aiopen_r2_test';
 const RIDER_COUNT = Number(process.env.SIM_RIDERS ?? 100);
 const RESTAURANT_COUNT = Number(process.env.SIM_RESTAURANTS ?? 10);
 const CUSTOMER_COUNT = Number(process.env.SIM_CUSTOMERS ?? 50);
 const ORDER_COUNT = Number(process.env.SIM_ORDERS ?? 200);
 
+const BATCH_SIZE = Math.max(1, Number(process.env.SIM_CONCURRENCY ?? 20));
 const CENTER = { lat: 19.2183, lng: 72.9781 };
 
 function signBody(rawBody: string): string {
@@ -73,16 +74,19 @@ async function main(): Promise<void> {
     seq: 1,
   }));
 
-  // Initial ping so all riders are online & indexed in Redis GEO
-  await Promise.all(
-    riders.map((r, i) =>
-      jsonFetch(`/api/riders/${r.id}/location`, {
-        method: 'POST',
-        token: r.token,
-        body: JSON.stringify({ lat: riderCoords[i]!.lat, lng: riderCoords[i]!.lng, sequence: riderCoords[i]!.seq++ }),
+  // Initial ping in batches so all riders are online & indexed in Redis GEO without exhausting TLS sockets
+  for (let i = 0; i < riders.length; i += BATCH_SIZE) {
+    await Promise.all(
+      riders.slice(i, i + BATCH_SIZE).map((r, offset) => {
+        const idx = i + offset;
+        return jsonFetch(`/api/riders/${r.id}/location`, {
+          method: 'POST',
+          token: r.token,
+          body: JSON.stringify({ lat: riderCoords[idx]!.lat, lng: riderCoords[idx]!.lng, sequence: riderCoords[idx]!.seq++ }),
+        });
       })
-    )
-  );
+    );
+  }
 
   // Moving riders loop (every 5 seconds)
   let running = true;
@@ -108,8 +112,9 @@ async function main(): Promise<void> {
   let acceptedStatusOk = 0;
   let readyOk = 0;
   let error5xx = 0;
+  let sample5xxError: string | null = null;
 
-  const orderJobs = Array.from({ length: ORDER_COUNT }, async (_, i) => {
+  const orderJobs = Array.from({ length: ORDER_COUNT }, (_, i) => async () => {
     const cust = customers[i % customers.length]!;
     const rest = restaurants[i % restaurants.length]!;
 
@@ -128,7 +133,10 @@ async function main(): Promise<void> {
       }),
     });
     orderLatencies.push(performance.now() - t0);
-    if (ord.status >= 500) error5xx++;
+    if (ord.status >= 500) {
+      error5xx++;
+      if (!sample5xxError) sample5xxError = `POST /api/orders HTTP ${ord.status} ${JSON.stringify(ord.data)}`;
+    }
     if (ord.status !== 201 && ord.status !== 200) return;
     createdCount++;
 
@@ -145,6 +153,10 @@ async function main(): Promise<void> {
       },
       body: whBody,
     });
+    if (whRes.status >= 500) {
+      error5xx++;
+      if (!sample5xxError) sample5xxError = `POST /api/payments/webhook HTTP ${whRes.status}`;
+    }
     if (whRes.ok) webhooksOk++;
 
     const accRes = await jsonFetch(`/api/orders/${ord.data.id}/status`, {
@@ -152,6 +164,10 @@ async function main(): Promise<void> {
       token: rest.token,
       body: JSON.stringify({ status: 'ACCEPTED' }),
     });
+    if (accRes.status >= 500) {
+      error5xx++;
+      if (!sample5xxError) sample5xxError = `POST /api/orders/:id/status ACCEPTED HTTP ${accRes.status} ${JSON.stringify(accRes.data)}`;
+    }
     if (accRes.status === 200) acceptedStatusOk++;
 
     const tr0 = performance.now();
@@ -161,13 +177,16 @@ async function main(): Promise<void> {
       body: JSON.stringify({ status: 'READY' }),
     });
     readyLatencies.push(performance.now() - tr0);
-    if (readyRes.status >= 500) error5xx++;
+    if (readyRes.status >= 500) {
+      error5xx++;
+      if (!sample5xxError) sample5xxError = `POST /api/orders/:id/status READY HTTP ${readyRes.status} ${JSON.stringify(readyRes.data)}`;
+    }
     if (readyRes.status === 200) readyOk++;
   });
 
-  // Process in batches of 20 to avoid overwhelming local sockets
-  for (let i = 0; i < orderJobs.length; i += 20) {
-    await Promise.all(orderJobs.slice(i, i + 20));
+  // Process in true batches of SIM_CONCURRENCY (default 20)
+  for (let i = 0; i < orderJobs.length; i += BATCH_SIZE) {
+    await Promise.all(orderJobs.slice(i, i + BATCH_SIZE).map((run) => run()));
   }
 
   // Let riders poll and accept offers for up to 15 seconds
@@ -213,6 +232,7 @@ async function main(): Promise<void> {
   console.log(`READY transitions:     ${readyOk}/${createdCount}`);
   console.log(`Offers seen / accept:  ${offersSeen} seen, ${acceptedCount} accepted, ${acceptFailed} failed`);
   if (sampleAcceptError) console.log(`Sample accept error:   ${sampleAcceptError}`);
+  if (sample5xxError) console.log(`Sample 5xx error:      ${sample5xxError}`);
   console.log(`Unexpected 5xx errors: ${error5xx}`);
   console.log(
     `POST /api/orders ms:   p50=${percentile(orderLatencies, 50)} p95=${percentile(orderLatencies, 95)} p99=${percentile(orderLatencies, 99)}`
